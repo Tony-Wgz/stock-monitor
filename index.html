@@ -179,6 +179,7 @@
 <div class="tab-bar">
   <button class="tab-btn active" id="tab-mkt" onclick="showTab('mkt')">主力加速榜</button>
   <button class="tab-btn" id="tab-market" onclick="showTab('market')">大盘温度</button>
+  <button class="tab-btn" id="tab-heat" onclick="showTab('heat')">行业热力</button>
   <button class="tab-btn" id="tab-screen" onclick="showTab('screen')">量化选股</button>
   <button class="tab-btn" id="tab-watch" onclick="showTab('watch')">盯盘明细</button>
   <button class="tab-btn" id="tab-tech" onclick="showTab('tech')">个股技术面</button>
@@ -243,6 +244,23 @@
     <b>涨停/跌停</b>按「现价是否贴住由昨收算出的限价」判定（主板 10%、双创 20%、北交所 30%，ST 同时试 5% 与 10%），仍是<b>近似值</b>，非交易所权威口径；<br>
     <b>资金</b>=全市场主力净额合计（东财 f62 汇总）；<b>成交额</b>=沪深两市指数成交额；<br>
     <b>结论</b>是按阈值规则拼出来的，不是模型观点——你可以看下面的原始数字自己判断。
+  </div>
+</div>
+
+
+<!-- ================= 行业热力 ================= -->
+<div class="panel" id="panel-heat">
+  <div class="col-title">
+    <span>行业热力 <span class="meta">面积=成交额 · 颜色=涨跌幅</span></span>
+    <span class="meta"><span id="heatMeta">—</span> <button onclick="drawHeatmap()" style="margin-left:8px">↻ 重绘</button></span>
+  </div>
+  <div id="heatWrap" style="position:relative;width:100%;height:min(72vh,620px);min-height:320px">
+    <canvas id="heatCanvas" style="width:100%;height:100%;display:block;border-radius:8px;background:#141519"></canvas>
+  </div>
+  <div class="hint">
+    <b>面积的</b>是这个行业/个股的成交额（越大越活跃）；<b>颜色</b>是涨跌幅，红涨绿跌，越深幅度越大。<br>
+    分组用<b>东财行业分类</b>（报价里的 f100），没取到就按<b>交易所板块</b>（沪主板/创业板/科创板/北交所）分组。<br>
+    点任意色块可查看该股技术面。最多显示前 24 个行业，其余归入「其他」。
   </div>
 </div>
 
@@ -554,7 +572,14 @@ const CACHE = {
 const DC = 'https://datacenter-web.eastmoney.com/api/data/v1/get';
 const P2 = 'https://push2.eastmoney.com';
 const P2H = 'https://push2his.eastmoney.com';
-const QFIELDS = 'f2,f3,f4,f5,f6,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f62,f66,f72,f184';
+
+/* 东财 push2 / push2his 只在连续竞价时段提供服务：
+   午休、夜间、开盘前一律直接断连（实测 11:16 交易中 200，11:44 午休全断）。
+   非交易时段跳过它们，省掉每批 3 次尝试 + 退避的等待。 */
+function emLive(){
+  try { return marketState().k === 'open'; } catch (e) { return true; }
+}
+const QFIELDS = 'f2,f3,f4,f5,f6,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f62,f66,f72,f184,f100';
 
 /* 3.1 datacenter 资金流排序榜（替代被掐的 clist） */
 async function dcRank(dir, size){
@@ -601,7 +626,7 @@ async function mapLimit(items, limit, fn){
 }
 async function quoteBatch(codes){
   /* 熔断：东财刚失败过 → 直接走腾讯，不再逐批等超时 */
-  if (Date.now() < emQuoteDownUntil){
+  if (!emLive() || Date.now() < emQuoteDownUntil){
     const stocks = codes.filter(c => /^\d{6}$/.test(c));
     const m0 = new Map();
     if (stocks.length){
@@ -646,10 +671,21 @@ async function quoteBatch(codes){
         turn: x.f8, pe: numOr(x.f9), volRatioQ: numOr(x.f10),
         high: x.f15, low: x.f16, open: x.f17, preclose: x.f18,
         mcap: x.f20, floatMcap: x.f21, pb: numOr(x.f23),
-        main: x.f62, sup: x.f66, big: x.f72, mainPct: x.f184
+        main: x.f62, sup: x.f66, big: x.f72, mainPct: x.f184,
+        indu: x.f100 || null
       });
     });
   });
+
+  /* 行业映射：东财 f100 攒下来给热力图用（7 天有效，存 localStorage） */
+  if (map.size){
+    if (!S.induMap) S.induMap = loadInduMap();
+    let added = 0;
+    map.forEach(v => {
+      if (v.indu && S.induMap[v.code] !== v.indu){ S.induMap[v.code] = v.indu; added++; }
+    });
+    if (added){ clearTimeout(S._induT); S._induT = setTimeout(saveInduMap, 2000); }
+  }
 
   /* 东财整批失败 → 自动改走腾讯（仅正股，无主力净额） */
   if (map.size === 0){
@@ -710,15 +746,22 @@ function quoteBatchTencent(codes){
 
 /* 3.4 K 线（push2his，注意 lmt 不生效，取回后自己切） */
 /* 日 K 腾讯兜底：东财 push2his 不可用时使用。仅支持日线（klt=101）。 */
-function klineTencent(code, lim){
+/* 腾讯日 K：web.ifzq 已被反爬（501 JS 挑战页），改用 ifzq / proxy.finance 两个入口 */
+const KLINE_HOSTS = [
+  'https://ifzq.gtimg.cn/appstock/app/fqkline/get',
+  'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get',
+  'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get'
+];
+
+function klineTencentOnce(host, code, lim){
   return new Promise((resolve, reject) => {
     const pre = /^(6|9)/.test(String(code)) ? 'sh' : 'sz';
-    const vname = 'kline_tq_' + Date.now();
+    const vname = 'kline_tq_' + Date.now() + '_' + Math.floor(Math.random()*1000);
     const s = document.createElement('script');
-    const timer = setTimeout(() => { cleanup(); reject(new Error('K线超时')); }, 12000);
+    const timer = setTimeout(() => { cleanup(); reject(new Error('K线超时')); }, 10000);
     function cleanup(){ clearTimeout(timer); try { s.remove(); } catch(e){} }
     s.charset = 'gbk';
-    s.src = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var=' + vname
+    s.src = host + '?_var=' + vname
           + '&param=' + pre + code + ',day,,,' + Math.max(60, lim || 250) + ',qfq';
     s.onload = () => {
       cleanup();
@@ -726,12 +769,13 @@ function klineTencent(code, lim){
         const d = window[vname];
         const node = d && d.data && d.data[pre + code];
         const arr = (node && (node.qfqday || node.day)) || [];
+        try { delete window[vname]; } catch(e) { window[vname] = undefined; }
+        if (!arr.length) return reject(new Error('K线为空'));
         const rows = arr.map(a => ({ t: a[0], o: +a[1], c: +a[2], h: +a[3], l: +a[4], v: +a[5], a: null, pct: null, turn: null }));
         for (let i = 1; i < rows.length; i++){
           const prev = rows[i-1].c;
           if (prev) rows[i].pct = +(((rows[i].c - prev) / prev) * 100).toFixed(2);
         }
-        try { delete window[vname]; } catch(e) { window[vname] = undefined; }
         resolve({ name: '', code: code, rows: rows, src: 'tencent' });
       } catch (e) { reject(e); }
     };
@@ -740,8 +784,22 @@ function klineTencent(code, lim){
   });
 }
 
+async function klineTencent(code, lim){
+  let lastErr;
+  for (const host of KLINE_HOSTS){
+    try {
+      return await klineTencentOnce(host, code, lim);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('K线全部入口失败');
+}
+
 async function kline(code, klt, lim){
   klt = klt || 101; lim = lim || 250;
+  if (!emLive() && +klt === 101){
+    const k = await klineTencent(code, lim);
+    return { name: k.name, code: k.code, rows: k.rows.slice(-lim), src: 'tencent' };
+  }
   /* 东财优先；不可用时退到腾讯日 K（仅日线） */
   try {
     const d = await jsonp(P2H + '/api/qt/stock/kline/get?secid=' + secidOf(code) + '&ut=' + UT
@@ -1017,6 +1075,7 @@ async function refreshMkt(manual){
     if (S.snapshots.length > SNAP_MAX) S.snapshots.shift();
 
     renderMkt();
+    if (heatVisible()) drawHeatmap();
     checkAlerts();
     S.lastUpdate = new Date();
     S.countdown = Math.max(15, +$('interval').value || 60);
@@ -1070,33 +1129,36 @@ async function buildReviewMd(){
   const L = [];
   L.push(`# 大单监控复盘 ${d}`);
   L.push('');
-  L.push(`> 生成于 ${new Date().toLocaleString('zh-CN', {hour12:false})} · 数据源 ${S.liveMode ? '实时全扫' : (S.snapDate || '日报')}${S.quoteSource === '腾讯兜底' ? '（腾讯兜底）' : ''}`);
+  L.push(`> 生成于 ${new Date().toLocaleString('zh-CN', {hour12:false})} · 行情${S.liveMode ? '实时全扫' : (S.quoteSource === '腾讯兜底' ? '腾讯兜底' : '东财日报')} · 数据日 ${S.snapDate || d}`);
   L.push('');
-  L.push('## 一、指数');
+  let _n = 0;
+  const CN = ['一','二','三','四','五','六','七','八'];
+  const H = t => `## ${CN[_n++]}、${t}`;
+  L.push(H('指数'));
   if (idx.length){
     for (const x of idx) L.push(`- ${x.name} ${x.price} ${x.pct > 0 ? '+' : ''}${x.pct}%`);
   } else L.push('- （未取到指数）');
   L.push('');
-  L.push('## 二、宽度');
+  L.push(H('宽度'));
   L.push(`- 涨 ${stats.up} / 跌 ${stats.down} / 平 ${stats.flat} · 涨停 ${stats.lu} / 跌停 ${stats.ld}`);
   L.push(`- 中位涨幅 ${stats.median}% · 主力净额 ${(stats.mainSum/1e8).toFixed(1)} 亿`);
   if (stats.conclusion) L.push(`- 结论：${stats.conclusion}`);
   L.push('');
   const secs = (S.sectors || []).slice(0, 5);
   if (secs.length){
-    L.push('## 三、板块资金');
+    L.push(H('板块资金'));
     for (const x of secs) L.push(`- ${x.name} ${(x.main/1e8).toFixed(1)}亿（${x.pct}%）`);
     L.push('');
   }
   const picks = (typeof getScreenRows === 'function' ? getScreenRows() : []).slice(0, 5);
   if (picks.length){
-    L.push('## 四、选股（主力加速）');
+    L.push(H('选股（主力加速）'));
     for (const r of picks) L.push(`- ${r.name}（${r.code}）评分 ${r.score.toFixed(1)} · 主力 ${(r.main/1e8).toFixed(2)}亿 · ${r.pct}%`);
     L.push('');
   }
   if ((S.rows || []).length){
     const top = S.rows.slice().sort((a,b)=>(b.main||-1e18)-(a.main||-1e18)).slice(0, 5);
-    L.push('## 五、主力净额前五');
+    L.push(H('主力净额前五'));
     for (const r of top) L.push(`- ${r.name}（${r.code}）${r.main == null ? '--' : (r.main/1e8).toFixed(2) + '亿'} · ${r.pct}%`);
     L.push('');
   }
@@ -2235,7 +2297,7 @@ async function liveSnapshot(force){
     let main = q.main, mainPct = q.mainPct;
     if (main == null && S.mainCache.has(q.code)) main = S.mainCache.get(q.code);
     rows.push({ code: q.code, name: q.name, price: q.price, pct: q.pct,
-                turn: q.turn, main: main, mainPct: mainPct, mcap: q.mcap });
+                turn: q.turn, amount: q.amount, main: main, mainPct: mainPct, mcap: q.mcap });
   });
   CACHE.mem.set('live', { t: Date.now(), v: rows });
   return rows;
@@ -2256,6 +2318,7 @@ async function marketSnapshot(force){
 }
 /* 指数行情：东财优先，push2 不可用时退到腾讯（涨跌家数只有东财有，腾讯兜底时为空） */
 async function indexQuotes(){
+  if (!emLive()) return await indexQuotesTencent();   // 非交易时段东财不服务
   try {
     const d = await jsonp(P2 + '/api/qt/ulist.np/get?ut=' + UT + '&fltt=2&secids='
         + IDX_LIST.map(x => x[0]).join(',') + '&fields=f2,f3,f6,f12,f14,f104,f105,f106', 'cb');
@@ -2454,6 +2517,7 @@ async function boardCodes(){
 }
 /* 实时板块行情：ulist 支持 90.BKxxxx，128 个板块 1 个请求即可 */
 async function dcSectorsLive(){
+  if (!emLive()) return [];                 // 东财不服务时实时板块拿不到
   const list = await boardCodes();
   if (!list.length) return [];
   const qm = await quoteBatch(list.map(b => '90.' + b.code));
@@ -2540,6 +2604,7 @@ async function refreshMarket(force){
     const idx = await indexQuotes();
     S.idx = idx;                       // 供复盘报告使用
     const snap = await marketSnapshot(force);
+    if (snap.some(r => r.amount > 0)) S.heatRows = snap;   // 带成交额才覆盖
     const st = marketStats(snap);
     let sectors = [], sectorDate = S.dataDate || isoToday();
     let liveSectors = null;
@@ -3090,16 +3155,210 @@ function rawText(url){
   });
 }
 
+
+/* ================================================================
+   8.8 行业热力（Canvas Treemap）
+   ================================================================ */
+function boardOf(code){
+  const c = String(code || '');
+  if (/^68/.test(c)) return '科创板';
+  if (/^30/.test(c)) return '创业板';
+  if (/^(4|8|92)/.test(c)) return '北交所';
+  if (/^6/.test(c)) return '沪主板';
+  return '深主板';
+}
+function loadInduMap(){
+  try {
+    const raw = localStorage.getItem('astock_indu_v1');
+    if (!raw) return {};
+    const o = JSON.parse(raw);
+    if (o && o.d && (Date.now() - (o.t || 0)) < 7 * 864e5) return o.d;
+  } catch (e) {}
+  return {};
+}
+function saveInduMap(){
+  try { localStorage.setItem('astock_indu_v1', JSON.stringify({ t: Date.now(), d: S.induMap || {} })); } catch (e) {}
+}
+function induOf(code){
+  const m = S.induMap || {};
+  return m[code] || boardOf(code);
+}
+
+/* squarified treemap：返回 [{x,y,w,h}] */
+function heatLayout(items, x, y, w, h){
+  const out = [];
+  const total = items.reduce((s, i) => s + i.v, 0);
+  if (!total || w <= 0 || h <= 0) return out;
+  const area = w * h;
+  let idx = 0, rx = x, ry = y, rw = w, rh = h;
+  while (idx < items.length && rw > 0.5 && rh > 0.5){
+    const vertical = rw >= rh;
+    const side = vertical ? rh : rw;
+    let row = [], rowArea = 0, best = Infinity;
+    while (idx < items.length){
+      const a = items[idx].v / total * area;
+      const sum = rowArea + a;
+      const thick = sum / side;
+      const len = a / thick;
+      const worst = Math.max(thick / len, len / thick);
+      if (row.length && worst > best) break;
+      best = worst; rowArea = sum; row.push({ it: items[idx], a }); idx++;
+    }
+    if (!row.length) break;
+    const thick = rowArea / side;
+    let off = 0;
+    row.forEach(({ it, a }) => {
+      const len = a / thick;
+      if (vertical) out.push({ ...it, x: rx, y: ry + off, w: thick, h: len });
+      else out.push({ ...it, x: rx + off, y: ry, w: len, h: thick });
+      off += len;
+    });
+    if (vertical){ rx += thick; rw -= thick; } else { ry += thick; rh -= thick; }
+  }
+  return out;
+}
+
+function heatColor(pct){
+  const p = Math.max(-10, Math.min(10, pct || 0));
+  const t = Math.abs(p) / 10;
+  const base = p > 0.05 ? [214, 48, 49] : p < -0.05 ? [10, 143, 91] : [110, 118, 130];
+  const bg = [22, 23, 28];
+  const k = 0.22 + 0.78 * t;
+  return 'rgb(' + base.map((c, i) => Math.round(bg[i] + (c - bg[i]) * k)).join(',') + ')';
+}
+
+let heatCells = [];
+let heatBusy = false;
+function heatVisible(){
+  const el = $('panel-heat');
+  return !!(el && el.classList && typeof el.classList.contains === 'function' && el.classList.contains('active'));
+}
+/* 日报快照没有成交额，热力图需要它 → 优先用 liveSnapshot（腾讯/东财报价都带成交额） */
+async function drawHeatmap(){
+  let srcRows = (S.heatRows || []).filter(r => r && r.amount > 0);
+  if (srcRows.length < 1000 && !heatBusy){
+    heatBusy = true;
+    try {
+      const live = await liveSnapshot(false);
+      if (live && live.length > 1000 && live.some(r => r.amount > 0)){
+        S.heatRows = live; srcRows = live.filter(r => r && r.amount > 0);
+      }
+    } catch (e) { /* 取不到就用现有数据 */ }
+    heatBusy = false;
+  }
+
+  const cv = $('heatCanvas'), wrap = $('heatWrap');
+  if (!cv || !wrap) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = wrap.clientWidth || 600, H = wrap.clientHeight || 420;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.textBaseline = 'top';
+
+  const _fallback = (S.rows || []).filter(r => r && r.amount > 0);
+  const rows = (srcRows.length >= 1000 ? srcRows : (srcRows.length ? srcRows : _fallback))
+    .filter(r => r && r.price != null && r.code && (r.amount > 0 || Math.abs(r.main || 0) > 0))
+    .map(r => ({ code: r.code, name: r.name || r.code, pct: r.pct == null ? 0 : +r.pct,
+                 v: r.amount > 0 ? +r.amount : Math.abs(r.main || 0) || 1, indu: induOf(r.code) }))
+  if (!rows.length){
+    ctx.fillStyle = '#7a8290'; ctx.font = '13px system-ui,sans-serif';
+    ctx.fillText('暂无行情数据，先点「立即刷新」', 16, 16);
+    $('heatMeta').textContent = '—';
+    return;
+  }
+
+  const g = new Map();
+  rows.forEach(r => {
+    if (!g.has(r.indu)) g.set(r.indu, { key: r.indu, v: 0, pctSum: 0, n: 0, rows: [] });
+    const o = g.get(r.indu);
+    o.v += r.v; o.pctSum += r.pct * r.v; o.n++; o.rows.push(r);
+  });
+  let groups = [...g.values()].map(o => ({ ...o, pct: o.v ? o.pctSum / o.v : 0 }));
+  groups.sort((a, b) => b.v - a.v);
+  const TOP = 24;
+  if (groups.length > TOP){
+    const rest = groups.slice(TOP);
+    const other = { key: '其他', v: 0, pctSum: 0, n: 0, rows: [] };
+    rest.forEach(o => { other.v += o.v; other.pctSum += o.pctSum; other.n += o.n; other.rows.push(...o.rows); });
+    other.pct = other.v ? other.pctSum / other.v : 0;
+    groups = groups.slice(0, TOP).concat([other]);
+  }
+
+  const GAP = 3;
+  const boxes = heatLayout(groups.map(g2 => ({ v: g2.v, g: g2 })), 0, 0, W, H);
+  heatCells = [];
+
+  boxes.forEach(b => {
+    const gx = b.x + GAP / 2, gy = b.y + GAP / 2, gw = Math.max(0, b.w - GAP), gh = Math.max(0, b.h - GAP);
+    if (gw < 3 || gh < 3) return;
+    const grp = b.g;
+
+    /* 行业底框 */
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fillRect(gx, gy, gw, gh);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1;
+    ctx.strokeRect(gx + .5, gy + .5, gw - 1, gh - 1);
+
+    /* 行业标题 */
+    const HEAD = gh > 40 && gw > 54 ? 15 : 0;
+    if (HEAD){
+      ctx.fillStyle = '#dfe4ee';
+      ctx.font = '600 11px system-ui,sans-serif';
+      const label = grp.key.length > Math.floor(gw / 11) ? grp.key.slice(0, Math.max(1, Math.floor(gw / 11))) : grp.key;
+      ctx.fillText(label, gx + 4, gy + 3);
+      ctx.fillStyle = grp.pct >= 0 ? '#ff8a80' : '#7ee0b0';
+      ctx.font = '10px system-ui,sans-serif';
+      ctx.fillText((grp.pct > 0 ? '+' : '') + grp.pct.toFixed(1) + '%', gx + 4 + ctx.measureText(label).width + 46 > gw - 4 ? gx + 4 : gx + gw - 42, gy + 4);
+    }
+
+    /* 个股块 */
+    const inner = { x: gx, y: gy + HEAD, w: gw, h: gh - HEAD };
+    if (inner.w <= 2 || inner.h <= 2) return;
+    const sub = grp.rows.slice().sort((a, b2) => b2.v - a.v);
+    const cells = heatLayout(sub.map(s => ({ v: s.v, s })), inner.x, inner.y, inner.w, inner.h);
+    cells.forEach(c => {
+      const cw = c.w - 1, chh = c.h - 1;
+      if (cw < 1 || chh < 1) return;
+      ctx.fillStyle = heatColor(c.s.pct);
+      ctx.fillRect(c.x + .5, c.y + .5, cw, chh);
+      if (cw > 36 && chh > 15){
+        ctx.fillStyle = 'rgba(255,255,255,0.94)';
+        ctx.font = (cw > 60 && chh > 24 ? '11px' : '10px') + ' system-ui,sans-serif';
+        const nm = c.s.name.length > Math.floor(cw / 11) ? c.s.name.slice(0, Math.max(1, Math.floor(cw / 11))) : c.s.name;
+        ctx.fillText(nm, c.x + 3, c.y + 3);
+        if (chh > 28) ctx.fillText((c.s.pct > 0 ? '+' : '') + c.s.pct.toFixed(1) + '%', c.x + 3, c.y + 16);
+      }
+      heatCells.push({ x: c.x, y: c.y, w: cw, h: chh, code: c.s.code, name: c.s.name });
+    });
+  });
+
+  const covered = rows.filter(r => (S.induMap || {})[r.code]).length;
+  $('heatMeta').textContent = groups.length + ' 行业 · ' + rows.length + ' 只 · 行业归属 '
+    + (covered ? Math.round(covered / rows.length * 100) + '%' : '0%（按板块分组）');
+}
+
+/* 点击色块 → 看技术面 */
+function heatClick(ev){
+  const cv = $('heatCanvas'); if (!cv) return;
+  const r = cv.getBoundingClientRect();
+  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const hit = heatCells.find(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
+  if (hit){ loadTech(hit.code); showTab('tech'); }
+}
+
 /* ================================================================
    10. Tab / 启动
    ================================================================ */
 function showTab(key){
-  ['mkt','market','screen','watch','tech','dossier','diag'].forEach(k => {
+  ['mkt','market','heat','screen','watch','tech','dossier','diag'].forEach(k => {
     $('tab-'+k).classList.toggle('active', k === key);
     $('panel-'+k).classList.toggle('active', k === key);
   });
   if (key === 'tech' && techState) setTimeout(() => drawChart(techState.ind, techState.rows), 30);
   if (key === 'market' && Date.now() - lastMarketTs > 30000) refreshMarket();   // 切回大盘时若超过 30 秒就刷
+  if (key === 'heat') setTimeout(drawHeatmap, 30);
 }
 function start(){
   loadCalendar().then(ok => { if (ok) renderHeader(marketState()); });   // 日历到位后刷新状态栏
@@ -3112,11 +3371,16 @@ function start(){
   $('watchInput').addEventListener('keydown', e => { if (e.key === 'Enter') addWatch(); });
   $('techInput').addEventListener('keydown', e => { if (e.key === 'Enter') loadTech(); });
   syncWatch();
+  const _hc = $('heatCanvas');
+  if (_hc) _hc.addEventListener('click', heatClick);
   renderHeader();
   refreshMkt(true);                 // 打开即拉一次，不看是否盘中（收盘后也能看到当日数据）
   startClock();                    // 心跳：时钟 + 状态机 + 倒计时，非盘中自动停刷
   setInterval(pollWatch, 5000);
-  window.addEventListener('resize', () => { if (techState) drawChart(techState.ind, techState.rows); });
+  window.addEventListener('resize', () => {
+    if (techState) drawChart(techState.ind, techState.rows);
+    if (heatVisible()) drawHeatmap();
+  });
 }
 /* 测试钩子：node 里不自动启动 */
 if (typeof window !== 'undefined' && !window.__EM_TEST__) start();
@@ -3125,7 +3389,8 @@ if (typeof window !== 'undefined') {
                      tencentNames, refreshMkt, renderMkt, deltaOf, smartboxSearch, resolveCode,
                      loadDossier, riskCheck, dcBasic, dcFinance, dcHolder, dcLift, dcPredict, dcLHB, fetchAnns, fundFlowDays, dcTopHolders, marketState, renderHeader, manualRefresh, autoOn, loadCalendar, fetchMonthCalendar, quoteBatchTencent, klineTencent, buildReviewMd,
                      dcSnapshot, marketSnapshot, liveSnapshot, indexQuotes, dcSectors, dcSectorsLive, boardCodes, dcSectorTrend, dcMargin, dcNorthbound, dcOrgSeats, styleSpread, marketStats, marketVerdict, refreshMarket,
-                     runScreen, STRATS, techSnapshot, dcFinanceAll, finRiskOf, dcLiftSoon, unlockRiskOf, getScreenRows: () => screenRows, getDossier: () => dossierState, S };
+                     runScreen, STRATS, techSnapshot, dcFinanceAll, finRiskOf, dcLiftSoon, unlockRiskOf, getScreenRows: () => screenRows, getDossier: () => dossierState,
+                     drawHeatmap, heatClick, induOf, boardOf, getHeatCells: () => heatCells, S };
 }
 </script>
 </body>
