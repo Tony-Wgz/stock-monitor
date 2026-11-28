@@ -8365,6 +8365,12 @@ function start(){
   syncWatch();
   try { renderLedgerCard(); } catch (e) {}
   setTimeout(() => { try { initBackupState(); } catch (e) {} }, 2000);
+  /* ETF 份额 + 融资余额：启动就拉远程数据（线上每天由 Actions 更新）
+     三级降级：远程 → localStorage → 内嵌种子，file:// 打开时自动落到种子 */
+  setTimeout(async () => {
+    try { await etfScaleLoad(); renderEtfScale(); } catch (e) {}
+    try { await marginLoad(); renderMargin(); } catch (e) {}
+  }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
   document.addEventListener('click', async () => {
     try {
