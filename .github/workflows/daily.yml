@@ -1,0 +1,52 @@
+name: daily-data
+# 每天收盘后采集 ETF 份额 + 融资余额，提交到 data/，Pages 自动更新
+# UTC 09:00 = 北京时间 17:00
+on:
+  schedule:
+    - cron: '0 9 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: install
+        run: pip install --quiet akshare pandas requests
+
+      - name: etf shares
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_etf_scale.py --backfill 6
+
+      - name: margin
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_margin.py --days 8
+
+      - name: collect into data/
+        run: |
+          mkdir -p data
+          if [ -f scripts/etf_scale/series.json ]; then cp scripts/etf_scale/series.json data/etf_scale.json; echo "etf ok"; fi
+          if [ -f scripts/margin/margin_series.json ]; then cp scripts/margin/margin_series.json data/margin.json; echo "margin ok"; fi
+          ls -la data/
+
+      - name: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "no change"
+          else
+            git commit -m "data: auto update $(date -u +%Y-%m-%d)"
+            git push
+          fi
