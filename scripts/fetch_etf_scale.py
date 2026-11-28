@@ -83,8 +83,24 @@ def save_day(real, df):
 
 
 def update_series():
-    """从所有单日文件重建 series.json（只存摘要，便于软件读取）"""
+    """从所有单日文件重建 series.json（只存摘要，便于软件读取）
+
+    ⚠ 必须和已有 series.json 合并：
+      GitHub Actions 每次都是全新环境，目录里只有本次采的几天，
+      如果不合并，会把之前积累的历史全部冲掉（线上只剩 5 天就是这个 bug）。
+    """
     os.makedirs(OUT, exist_ok=True)
+    by_date = {}
+    # ① 先读已有 series.json（保留历史）
+    if os.path.exists(SERIES):
+        try:
+            old = json.load(open(SERIES, encoding="utf-8"))
+            for it in (old.get("items") or []):
+                if it.get("d") and it.get("shares") is not None:
+                    by_date[it["d"]] = {"d": it["d"], "n": it.get("n", 0),
+                                        "shares": float(it["shares"])}
+        except Exception:
+            pass
     items = []
     for f in sorted(os.listdir(OUT)):
         if not (f.startswith("etf_") and f.endswith(".json")):
@@ -95,12 +111,12 @@ def update_series():
             j = json.load(open(os.path.join(OUT, f), encoding="utf-8"))
         except Exception:
             continue
-        items.append({
+        by_date[j["date"]] = {
             "d": j["date"],
             "n": j["n"],
             "shares": j["totalSharesYi"],
-        })
-    items.sort(key=lambda x: x["d"])
+        }
+    items = [by_date[k] for k in sorted(by_date)]
     # 算日/周/月变化
     for i, it in enumerate(items):
         it["chg1"] = round(it["shares"] - items[i - 1]["shares"], 1) if i >= 1 else None
