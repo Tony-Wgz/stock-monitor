@@ -3,7 +3,8 @@ name: daily-data
 # UTC 09:00 = 北京时间 17:00
 on:
   schedule:
-    - cron: '0 9 * * 1-5'
+    - cron: '0 9 * * 1-5'      # 北京时间 17:00（当晚先采一遍）
+    - cron: '0 1 * * 2-6'      # 北京时间 09:00（次日补采：深交所融资余额 T+1 才公布）
   workflow_dispatch:
 
 permissions:
