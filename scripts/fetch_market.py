@@ -118,11 +118,14 @@ def tencent_live():
     return out
 
 
-def etf_amount_all(pages=12, size=200):
+def etf_amount_all(pages=20, size=100):
     """东财 push2 clist 汇总所有 ETF 成交额 → {日期: 亿}（只有当日）
        返回 (当日ETF成交额亿, 当日日期估计)"""
     total = 0.0
     seen = 0
+    # ⚠ 东财 clist 每页最多返回 100 条。之前设 pz=200，接口只给 100 条，
+    #   代码看到「返回数 < size」就以为是最后一页，结果只汇总了 100 只 ETF，
+    #   占比被算成 19.66%（实际约 32%）。改成 pz=100 才能正确翻页。
     for p in range(1, pages + 1):
         url = ("https://push2.eastmoney.com/api/qt/clist/get?"
                f"pn={p}&pz={size}&po=1&np=1&fltt=2&invt=2&fid=f6"
@@ -214,7 +217,13 @@ def main():
         sz_close = sz_amt[d]["close"]
         # ETF 占比：只有最新一天有数据，历史沿用旧值
         old = by_date.get(d)
-        etf_pct = old[4] if old and len(old) >= 5 else None
+        etf_pct = old[4] if old and len(old) >= 5 and old[4] else None
+        # 只有「最新一天」能拿到 ETF 成交额（东财不提供历史汇总），
+        # 其余日子沿用最近一个已知值，避免整天显示 0.00%
+        if etf_pct is None:
+            prev = [k for k in sorted(by_date) if k < d and len(by_date[k]) >= 5 and by_date[k][4]]
+            if prev:
+                etf_pct = by_date[prev[-1]][4]
         if etf_today > 0 and d == dates[-1] and amt > 0:
             etf_pct = round(etf_today / amt * 100, 2)
         # 杠杆率 = 融资余额 ÷ 两市成交额
