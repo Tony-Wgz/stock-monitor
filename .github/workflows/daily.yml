@@ -1,5 +1,5 @@
 name: daily-data
-# 每天收盘后采集 ETF 份额 + 融资余额，提交到 data/，Pages 自动更新
+# 每天收盘后采集：ETF份额 + 融资余额 + 大盘速率，提交到 data/，Pages 自动更新
 # UTC 09:00 = 北京时间 17:00
 on:
   schedule:
@@ -22,20 +22,12 @@ jobs:
       - name: install
         run: pip install --quiet akshare pandas requests
 
-      # ⚠ 关键：Actions 每次都是全新环境，脚本目录里没有历史数据。
-      #   必须先把仓库里的 data/*.json 恢复成脚本认识的位置，
-      #   否则 series.json 会被本次采的几天覆盖，历史全丢（线上只剩 5 天就是这个 bug）。
       - name: restore history
         run: |
-          mkdir -p scripts/etf_scale scripts/margin
-          if [ -f data/etf_scale.json ]; then
-            cp data/etf_scale.json scripts/etf_scale/series.json
-            echo "etf history restored ($(wc -c < data/etf_scale.json) bytes)"
-          fi
-          if [ -f data/margin.json ]; then
-            cp data/margin.json scripts/margin/margin_series.json
-            echo "margin history restored ($(wc -c < data/margin.json) bytes)"
-          fi
+          mkdir -p scripts/etf_scale scripts/margin scripts/market
+          if [ -f data/etf_scale.json ]; then cp data/etf_scale.json scripts/etf_scale/series.json; echo "etf ok"; fi
+          if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
+          if [ -f data/market.json ]; then python -c "import json;d=json.load(open('data/market.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/market/market_series.json','w'),ensure_ascii=False)"; echo "market ok"; fi
 
       - name: etf shares
         continue-on-error: true
@@ -47,6 +39,11 @@ jobs:
         working-directory: scripts
         run: python fetch_margin.py --days 8
 
+      - name: market rate
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_market.py --days 6
+
       - name: collect into data/
         run: |
           mkdir -p data
@@ -57,6 +54,10 @@ jobs:
           if [ -f scripts/margin/margin_series.json ]; then
             cp scripts/margin/margin_series.json data/margin.json
             python -c "import json;d=json.load(open('data/margin.json'));print('margin days:',len(d))"
+          fi
+          if [ -f scripts/market/market_series.json ]; then
+            cp scripts/market/market_series.json data/market.json
+            python -c "import json;d=json.load(open('data/market.json'));print('market days:',len(d.get('items',[])),'last:',d['items'][-1][0] if d.get('items') else '-')"
           fi
 
       - name: commit
