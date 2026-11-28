@@ -1,0 +1,27 @@
+name: net-test
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: eastmoney push2ex
+        continue-on-error: true
+        run: |
+          echo "--- em push2ex ---"
+          curl -s -m 25 -o /tmp/zt.json -w "HTTP=%{http_code} size=%{size_download} time=%{time_total}s\n" \
+            "https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=5&sort=fbt%3Aasc&date=20261127"
+          head -c 160 /tmp/zt.json 2>/dev/null; echo
+      - name: sse etf shares
+        continue-on-error: true
+        run: |
+          echo "--- sse ---"
+          curl -s -m 25 -H "Referer: https://www.sse.com.cn/" -o /tmp/sse.json -w "HTTP=%{http_code} size=%{size_download} time=%{time_total}s\n" \
+            "https://query.sse.com.cn/commonQuery.do?sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L&STAT_DATE=20261127&pageHelp.pageSize=5&pageHelp.pageNo=1"
+          head -c 160 /tmp/sse.json 2>/dev/null; echo
+      - name: eastmoney datacenter
+        continue-on-error: true
+        run: |
+          echo "--- em datacenter ---"
+          curl -s -m 25 -o /tmp/dc.json -w "HTTP=%{http_code} size=%{size_download} time=%{time_total}s\n" \
+            "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_VALUEANALYSIS_DET&columns=ALL&pageNumber=1&pageSize=2&source=WEB&client=WEB"
