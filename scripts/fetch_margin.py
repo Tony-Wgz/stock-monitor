@@ -90,6 +90,7 @@ def fetch_sz(ak, days):
 
 
 def build(ak, start, end, verbose=True):
+    sh_prev = None
     days = trading_days(start, end)
     sh = fetch_sh(ak, start, end)
     if verbose:
@@ -97,9 +98,31 @@ def build(ak, start, end, verbose=True):
     sz, miss = fetch_sz(ak, days)
     if verbose:
         print(f"  深市 {len(sz)} 天（缺 {len(miss)} 天）")
-    common = sorted(set(sh) & set(sz))
-    rows = [{"d": d, "sh": round(sh[d], 1), "sz": round(sz[d], 1),
-             "tot": round(sh[d] + sz[d], 1)} for d in common]
+    # ⚠ 深交所的融资余额比上交所晚一天发布（沪深 11-27 有、深市没有）。
+    #   如果只用两市的交集，最新一天会被整个丢掉（用户看到的就是"停在 11-26"）。
+    #   处理：深市缺失时，按「前一日深市 × 当日沪市/前一日沪市」估算，
+    #   保持两市比例不变。估算值单独打标记，便于识别。
+    all_days = sorted(set(sh) | set(sz))
+    rows = []
+    last_sh = last_sz = None
+    for d in all_days:
+        if d in sh:
+            last_sh = sh[d]
+        if d in sz:
+            last_sz = sz[d]
+        if last_sh is None:
+            continue
+        if d in sz:
+            sz_val, est = sz[d], False
+        elif last_sz is not None and sh_prev:
+            # 用「上一次两市都有数据时」的深沪比值外推
+            sz_val, est = round(last_sz * (last_sh / sh_prev), 1), True
+        else:
+            sz_val, est = last_sz, True
+        rows.append({"d": d, "sh": round(last_sh, 1), "sz": round(sz_val, 1),
+                     "tot": round(last_sh + sz_val, 1), "est": est})
+        if not est:
+            sh_prev = last_sh
     return rows
 
 
