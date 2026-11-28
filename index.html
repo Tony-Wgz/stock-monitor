@@ -4036,6 +4036,17 @@ const MKT_RATE_SEED = [
 ];
 
 const RATE = { state: { rows: [], days: 30, busy: false } };
+/* 远程「大盘速率」数据（GitHub Actions 每天采集，格式同 MKT_RATE_SEED）
+   [日期, 两市成交额亿, 上证收盘, 深证收盘, ETF占比%, 杠杆率%] */
+let MARKET_REMOTE = null;
+async function marketLoad(){
+  try {
+    const j = await loadRemote('market');
+    const items = (j && (j.items || (Array.isArray(j) ? j : null))) || null;
+    if (items && items.length){ MARKET_REMOTE = items; return true; }
+  } catch (e) {}
+  return false;
+}
 const RATE_LS = 'astock_mkt_rate';
 
 function rateLoadLS(){
@@ -4053,7 +4064,13 @@ function rateSaveLS(rows){
 /* 合并：seed → localStorage → 当日实时，按日期去重取后者 */
 function rateMerge(live){
   const m = new Map();
+  /* 优先级从低到高：内嵌种子 → 远程（Actions 每天采） → 本地累积 → 当日实时
+     远程放在种子之后，就能补上「几天没打开软件」的缺口；
+     本地放在远程之后，是因为当天盘中/收盘实时采集的比远程更准。 */
   MKT_RATE_SEED.forEach(r => m.set(r[0], r));
+  (MARKET_REMOTE || []).forEach(r => {
+    if (Array.isArray(r) && r.length >= 4) m.set(String(r[0]), r);
+  });
   rateLoadLS().forEach(r => m.set(r[0], r));
   (live || []).forEach(r => m.set(r[0], r));
   return [...m.values()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -8346,8 +8363,11 @@ function showTab(key){
     else setTimeout(() => { try { renderMktRate(); } catch(e) {} }, 30);  /* canvas 隐藏时宽 0，切页后要重绘 */
     /* ETF 份额统计也在这一页，切过来时补渲染（canvas 同样有宽度为 0 的问题） */
     setTimeout(() => {
-      (async () => { try { if (!ETTERM.rows.length) await etfScaleLoad(); renderEtfScale(); } catch (e) {} })();
-      (async () => { try { if (!MARGIN.rows.length) await marginLoad(); renderMargin(); } catch (e) {} })();
+      (async () => {
+        try { if (!ETTERM.rows.length) await etfScaleLoad(); renderEtfScale(); } catch (e) {}
+        try { if (!MARGIN.rows.length) await marginLoad(); renderMargin(); } catch (e) {}
+        try { if (!MARKET_REMOTE) { await marketLoad(); renderMktRate(); } } catch (e) {}
+      })();
     }, 40);
   }
   if (key === 'zt' && !ZT.state.rows.length) runZT();
@@ -8370,6 +8390,8 @@ function start(){
   setTimeout(async () => {
     try { await etfScaleLoad(); renderEtfScale(); } catch (e) {}
     try { await marginLoad(); renderMargin(); } catch (e) {}
+    /* 大盘速率也拉远程：补上「几天没打开软件」的成交额缺口 */
+    try { await marketLoad(); renderMktRate(); } catch (e) {}
   }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
   document.addEventListener('click', async () => {
@@ -8425,6 +8447,7 @@ if (typeof window !== 'undefined') {
                      runCB, cbList, cbQuotes, CB, cbRatingRank,
                      runZT, dcZTPool, dcZBPool, ZT, renderZT, ztToSec, ztFollowEff,
                      refreshMktRate, renderMktRate, drawEtfChart, drawLevChart, drawAmtChart, RATE, MKT_RATE_SEED,
+                     marketLoad, getMarketRemote: () => MARKET_REMOTE,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
