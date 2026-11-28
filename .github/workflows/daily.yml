@@ -22,6 +22,21 @@ jobs:
       - name: install
         run: pip install --quiet akshare pandas requests
 
+      # ⚠ 关键：Actions 每次都是全新环境，脚本目录里没有历史数据。
+      #   必须先把仓库里的 data/*.json 恢复成脚本认识的位置，
+      #   否则 series.json 会被本次采的几天覆盖，历史全丢（线上只剩 5 天就是这个 bug）。
+      - name: restore history
+        run: |
+          mkdir -p scripts/etf_scale scripts/margin
+          if [ -f data/etf_scale.json ]; then
+            cp data/etf_scale.json scripts/etf_scale/series.json
+            echo "etf history restored ($(wc -c < data/etf_scale.json) bytes)"
+          fi
+          if [ -f data/margin.json ]; then
+            cp data/margin.json scripts/margin/margin_series.json
+            echo "margin history restored ($(wc -c < data/margin.json) bytes)"
+          fi
+
       - name: etf shares
         continue-on-error: true
         working-directory: scripts
@@ -35,9 +50,14 @@ jobs:
       - name: collect into data/
         run: |
           mkdir -p data
-          if [ -f scripts/etf_scale/series.json ]; then cp scripts/etf_scale/series.json data/etf_scale.json; echo "etf ok"; fi
-          if [ -f scripts/margin/margin_series.json ]; then cp scripts/margin/margin_series.json data/margin.json; echo "margin ok"; fi
-          ls -la data/
+          if [ -f scripts/etf_scale/series.json ]; then
+            cp scripts/etf_scale/series.json data/etf_scale.json
+            python -c "import json;d=json.load(open('data/etf_scale.json'));print('etf days:',len(d.get('items',[])))"
+          fi
+          if [ -f scripts/margin/margin_series.json ]; then
+            cp scripts/margin/margin_series.json data/margin.json
+            python -c "import json;d=json.load(open('data/margin.json'));print('margin days:',len(d))"
+          fi
 
       - name: commit
         run: |
