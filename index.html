@@ -5387,9 +5387,12 @@ async function ztPremium(date){
   if (!prev || !prevPool) return null;
   const codes = prevPool.map(x => String(x.c)).filter(Boolean);
   if (!codes.length) return null;
-  let quotes = [];
-  try { quotes = await quoteBatchTencent(codes); } catch (e) { return null; }
-  if (!quotes || !quotes.length) return null;
+  let qm = null;
+  try { qm = await quoteBatchTencent(codes); } catch (e) { return null; }
+  if (!qm) return null;
+  /* ⚠ quoteBatchTencent 返回的是 Map（code → quote），不是数组 */
+  const quotes = (qm instanceof Map) ? Array.from(qm.values()) : (Array.isArray(qm) ? qm : []);
+  if (!quotes.length) return null;
   const pcts = quotes.map(q => q && q.pct).filter(v => v != null && isFinite(v));
   if (pcts.length < 5) return null;
   const avg = pcts.reduce((a,b)=>a+b,0) / pcts.length;
@@ -5438,6 +5441,10 @@ async function runZT(){
 
 function renderZT(){
   const rows = ZT.state.rows;
+  /* 三锚点里的「指数」那一格依赖 MA60，涨停页不跑漏斗，所以要主动拉一次 */
+  if (typeof MA60 !== 'undefined' && !MA60.state.val && MA60.state.ok !== false){
+    refreshMA60().then(() => { try { renderZT(); } catch (e) {} }).catch(() => {});
+  }
   const sum = $('ztSummary');
   const broken = ZT.state.broken || 0;
   const n = rows.length;
