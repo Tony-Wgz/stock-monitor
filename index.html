@@ -4619,6 +4619,21 @@ async function ztSeriesLoad(){
   ZTS.src = 'seed';
 }
 
+/* 主力资金分档（沪深全A，两只指数相加）· 由 fetch_moneyflow.py 采集
+   格式 [日期, 主力, 超大单, 大单, 中单, 小单]，单位亿元
+   主力 = 超大单 + 大单，衡量机构是否在买 */
+const MF = { rows: [], src: null };
+async function mfLoad(){
+  const j = await loadRemote('moneyflow');
+  const items = j && (j.items || (Array.isArray(j) ? j : null));
+  if (items && items.length){ MF.rows = items; MF.src = 'remote'; return true; }
+  return false;
+}
+function mfLatest(){
+  const a = (MF.rows || []).slice().sort((x,y)=>String(x[0]).localeCompare(String(y[0])));
+  return a.length ? a[a.length - 1] : null;
+}
+
 /* 返回 {last5, prev5, slope} 或 null */
 function ztSlope(){
   const a = (ZTS.rows || []).slice().sort((x, y) => String(x[0]).localeCompare(String(y[0])));
@@ -5556,6 +5571,22 @@ function renderZT(){
           + '</div></div>';
       } catch (e) {}
 
+      /* 主力资金分档：超大单+大单 = 主力。机构在买还是卖，一眼看出 */
+      let mfHtml = '';
+      try {
+        const r = (typeof mfLatest === 'function') ? mfLatest() : null;
+        if (r){
+          const main = +r[1], huge = +r[2], big = +r[3];
+          const c = main >= 300 ? '#d05050' : (main <= -300 ? '#3a9' : '#e0a030');
+          mfHtml = '<div class="kpi" title="主力 = 超大单 + 大单。'
+            + '≥+300亿 机构大幅进场、≤−300亿 大幅离场。数据为沪深两只全A指数相加，与全市场口径差约0.06亿">'
+            + '<div class="kpi-k">主力净流入</div>'
+            + '<div class="kpi-v" style="color:' + c + '">' + (main > 0 ? '+' : '') + main.toFixed(0)
+            + '<span class="dim" style="font-size:11px"> 超大' + (huge > 0 ? '+' : '') + huge.toFixed(0)
+            + ' 大' + (big > 0 ? '+' : '') + big.toFixed(0) + '</span></div></div>';
+        }
+      } catch (e) {}
+
       let mgHtml = '<span class="dim">—</span>';
       try {
         if (typeof MARGIN !== 'undefined' && MARGIN.rows && MARGIN.rows.length){
@@ -5578,6 +5609,7 @@ function renderZT(){
         + '<div class="kpi" title="融资余额。反弹时两融没回升，说明推动的是 ETF 和游资，不是杠杆盘"><div class="kpi-k">两融余额</div><div class="kpi-v">' + mgHtml + '</div></div>'
         + slHtml
         + prHtml
+        + mfHtml
         + anchorHtml
         + '</div>';
     }
@@ -8607,6 +8639,7 @@ function start(){
     try { await marketLoad(); renderMktRate(); } catch (e) {}
     /* 涨停数序列：用来算斜率，切到题材涨停页时才有用，提前拉 */
     try { await ztSeriesLoad(); } catch (e) {}
+    try { await mfLoad(); } catch (e) {}
   }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
   document.addEventListener('click', async () => {
@@ -8664,6 +8697,7 @@ if (typeof window !== 'undefined') {
                      refreshMktRate, renderMktRate, drawEtfChart, drawLevChart, drawAmtChart, RATE, MKT_RATE_SEED,
                      marketLoad, getMarketRemote: () => MARKET_REMOTE,
                      ZTS, ztSeriesLoad, ztSlope, ztStreak, ztPremium,
+                     MF, mfLoad, mfLatest,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
