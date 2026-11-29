@@ -28,6 +28,7 @@ jobs:
           mkdir -p scripts/etf_scale scripts/margin scripts/market
           if [ -f data/etf_scale.json ]; then cp data/etf_scale.json scripts/etf_scale/series.json; echo "etf ok"; fi
           if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
+          if [ -f data/moneyflow.json ]; then mkdir -p scripts/moneyflow && cp data/moneyflow.json scripts/moneyflow/moneyflow.json; echo "mf ok"; fi
           if [ -f data/market.json ]; then python -c "import json;d=json.load(open('data/market.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/market/market_series.json','w'),ensure_ascii=False)"; echo "market ok"; fi
 
       - name: etf shares
@@ -45,6 +46,11 @@ jobs:
         working-directory: scripts
         run: python fetch_market.py --days 6
 
+      - name: moneyflow
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_moneyflow.py --days 10
+
       - name: zt series
         continue-on-error: true
         working-directory: scripts
@@ -60,6 +66,10 @@ jobs:
           if [ -f scripts/margin/margin_series.json ]; then
             cp scripts/margin/margin_series.json data/margin.json
             python -c "import json;d=json.load(open('data/margin.json'));print('margin days:',len(d))"
+          fi
+          if [ -f scripts/moneyflow/moneyflow.json ]; then
+            cp scripts/moneyflow/moneyflow.json data/moneyflow.json
+            python -c "import json;d=json.load(open('data/moneyflow.json'));print('mf days:',len(d.get('items',[])))"
           fi
           if [ -f scripts/zt_series/zt_series.json ]; then
             cp scripts/zt_series/zt_series.json data/zt_series.json
