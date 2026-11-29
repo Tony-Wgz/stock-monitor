@@ -5360,12 +5360,39 @@ function renderZT(){
       const lb3 = rows.filter(x => (x.lbc || 1) >= 3).length;
       const rate = (n + broken) > 0 ? (n / (n + broken) * 100) : 0;
       const early = rows.filter(x => String(x.fbt || '').padStart(6, '0') <= '093500').length;
+
+      /* 主线集中度：涨停最多的板块占全场的比例。
+         集中度高 = 资金单方向抽水（存量博弈）；能降下来才说明有增量。
+         这个口径来自 11-27 复盘视频的五个观察变量之一。 */
+      const byIndC = {};
+      rows.forEach(x => { const k = x.hybk || '其他'; (byIndC[k] = byIndC[k] || []).push(x); });
+      const topKeys = Object.keys(byIndC).sort((a, b) => byIndC[b].length - byIndC[a].length);
+      const topInd = topKeys[0] || '—';
+      const topN = topInd === '—' ? 0 : byIndC[topInd].length;
+      const topPct = n ? topN / n * 100 : 0;
+      const concColor = topPct >= 30 ? '#d05050' : (topPct >= 20 ? '#e0a030' : '#3a9');
+
+      /* 两融余额：来自云端 margin 数据（可能还没加载，容错） */
+      let mgHtml = '<span class="dim">—</span>';
+      try {
+        if (typeof MARGIN !== 'undefined' && MARGIN.rows && MARGIN.rows.length){
+          const last = MARGIN.rows[MARGIN.rows.length - 1];
+          const c5 = last.chg5;
+          mgHtml = last.tot.toFixed(0)
+            + ' <span class="dim" style="font-size:11px">亿</span>'
+            + (c5 == null ? '' : ' <span class="' + (c5 > 0 ? 'red' : 'green') + '" style="font-size:11px">5日'
+              + (c5 > 0 ? '+' : '') + c5.toFixed(0) + '</span>');
+        }
+      } catch (e) {}
+
       sum.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">'
         + '<div class="kpi"><div class="kpi-k">涨停</div><div class="kpi-v">' + n + '</div></div>'
         + '<div class="kpi"><div class="kpi-k">炸板</div><div class="kpi-v" style="color:#e0a030">' + broken + '</div></div>'
         + '<div class="kpi"><div class="kpi-k">封板率</div><div class="kpi-v" style="color:' + (rate >= 70 ? '#3a9' : rate >= 50 ? '#e0a030' : '#d05050') + '">' + rate.toFixed(1) + '%</div></div>'
         + '<div class="kpi"><div class="kpi-k">首板/二板/三板+</div><div class="kpi-v">' + lb1 + ' / ' + lb2 + ' / ' + lb3 + '</div></div>'
         + '<div class="kpi"><div class="kpi-k">9:35 前涨停</div><div class="kpi-v">' + early + '</div></div>'
+        + '<div class="kpi" title="涨停最多的板块占全场比例。≥30% 说明资金单方向抽水（存量博弈），能降下来才是有增量"><div class="kpi-k">主线集中度</div><div class="kpi-v" style="color:' + concColor + '">' + topPct.toFixed(0) + '%<span class="dim" style="font-size:11px"> ' + esc(topInd.slice(0, 6)) + '</span></div></div>'
+        + '<div class="kpi" title="融资余额。反弹时两融没回升，说明推动的是 ETF 和游资，不是杠杆盘"><div class="kpi-k">两融余额</div><div class="kpi-v">' + mgHtml + '</div></div>'
         + '</div>';
     }
   }
