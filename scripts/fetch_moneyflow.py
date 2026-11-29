@@ -1,0 +1,146 @@
+# -*- coding: utf-8 -*-
+"""主力资金分档采集器 —— 全市场（沪+深）超大单/大单/中单/小单净额
+
+为什么用两只「全A指数」而不是全市场接口：
+    000002  A股指数   = 沪市全部A股   secid=1.000002
+    399107  深证A指   = 深市全部A股   secid=0.399107
+    两者相加 ≈ 全市场（与 stock_fund_flow_market_em 的全市场口径差约 0.06 亿，
+    差异来自北交所是否计入）
+
+    用指数走 push2his 的 fflow 接口，比逐只股票汇总快得多（2 次请求 vs 5000 次）。
+
+输出：data/moneyflow.json
+    {items: [[日期, 主力净额, 超大单, 大单, 中单, 小单], ...]}   单位：亿元
+
+⚠ 本地 IP 容易被东财限流，这个脚本主要给 GitHub Actions 跑。
+
+用法：
+    python fetch_moneyflow.py --days 10
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "moneyflow")
+SERIES = os.path.join(OUT, "moneyflow.json")
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+UT = "b2884a393a59ad64002292a3e90d46a5"
+
+# (名称, secid)
+IDX = [("沪", "1.000002"), ("深", "0.399107")]
+
+
+def http_json(url, timeout=25, retries=2):
+    last = None
+    for k in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA, "Referer": "https://quote.eastmoney.com/"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8", "ignore"))
+        except Exception as e:
+            last = e
+            if k < retries:
+                time.sleep(1.5)
+    raise last
+
+
+def fetch_index(secid, lmt=30):
+    """返回 {日期: {main, 超大单, 大单, 中单, 小单}}，单位亿元"""
+    u = ("https://push2his.eastmoney.com/api/qt/stock/fflow/kline/get?"
+         f"secid={secid}&ut={UT}&fields1=f1,f2,f3,f7&"
+         "fields2=f51,f52,f53,f54,f55,f56,f57&"
+         f"klt=101&lmt={lmt}")
+    out = {}
+    j = http_json(u)
+    for line in ((j.get("data") or {}).get("klines") or []):
+        p = line.split(",")
+        if len(p) < 6:
+            continue
+        d = str(p[0]).replace("-", "")
+        try:
+            out[d] = {
+                "main": float(p[1]) / 1e8,
+                "small": float(p[2]) / 1e8,
+                "mid": float(p[3]) / 1e8,
+                "big": float(p[4]) / 1e8,
+                "huge": float(p[5]) / 1e8,
+            }
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def load_series():
+    if not os.path.exists(SERIES):
+        return {}
+    try:
+        j = json.load(open(SERIES, encoding="utf-8"))
+        return {str(it[0]): it for it in (j.get("items") or []) if it and len(it) >= 6}
+    except Exception:
+        return {}
+
+
+def save_series(by_date):
+    os.makedirs(OUT, exist_ok=True)
+    items = [by_date[k] for k in sorted(by_date)][-250:]
+    json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "unit": "亿元",
+               "note": "沪(000002)+深(399107) 两只全A指数相加；与全市场口径差约0.06亿",
+               "items": items},
+              open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    return items
+
+
+def main():
+    ap = argparse.ArgumentParser(description="主力资金分档采集（沪深全A）")
+    ap.add_argument("--days", type=int, default=10)
+    a = ap.parse_args()
+
+    data = {}
+    for name, secid in IDX:
+        try:
+            got = fetch_index(secid, lmt=a.days + 5)
+            print(f"  {name}市 {secid}: {len(got)} 天")
+            data[name] = got
+        except Exception as e:
+            print(f"  {name}市 {secid}: 失败 {type(e).__name__} {str(e)[:60]}")
+            data[name] = {}
+        time.sleep(0.5)
+
+    if not data.get("沪") or not data.get("深"):
+        print("\n有一市没取到，不覆盖已有文件")
+        return 1
+
+    by_date = load_series()
+    common = sorted(set(data["沪"]) & set(data["深"]))
+    n = 0
+    for d in common:
+        s, z = data["沪"][d], data["深"][d]
+        by_date[d] = [
+            d,
+            round(s["main"] + z["main"], 2),
+            round(s["huge"] + z["huge"], 2),
+            round(s["big"] + z["big"], 2),
+            round(s["mid"] + z["mid"], 2),
+            round(s["small"] + z["small"], 2),
+        ]
+        n += 1
+
+    items = save_series(by_date)
+    print(f"\n本次更新 {n} 天 · 累计 {len(items)} 天"
+          f"（{items[0][0]} ~ {items[-1][0]}）")
+    print(f"  {'日期':<10}{'主力':>10}{'超大单':>10}{'大单':>10}{'中单':>10}{'小单':>10}")
+    for r in items[-3:]:
+        print(f"  {r[0]:<10}{r[1]:>+9.1f}{r[2]:>+9.1f}{r[3]:>+9.1f}{r[4]:>+9.1f}{r[5]:>+9.1f}")
+    print(f"\n已存 {SERIES}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
