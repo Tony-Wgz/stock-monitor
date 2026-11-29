@@ -3933,6 +3933,11 @@ function valHistInfo(){
    数据：内置 90 天（本地通达信算好）+ 当日腾讯实时 + localStorage 逐日追加。
    浏览器读不了本地文件，所以历史靠 seed 打底、之后每天自动累积。
    ================================================================ */
+/* 涨停数序列 · 由 backtest/fetch_zt_series.py 采集
+   格式 [日期, 涨停数, 炸板数, 最高连板, 最大板块名, 最大板块涨停数]
+   用来算「斜率」—— 11-27 复盘视频的五个观察变量之一 */
+const ZT_SERIES_SEED = [["20261109",54,44,6,"通用设备",5],["20261110",93,19,7,"汽车零部",11],["20261111",85,19,4,"汽车零部",10],["20261112",37,35,5,"一般零售",3],["20261113",37,21,4,"汽车零部",6],["20261116",32,16,4,"一般零售",3],["20261117",37,20,3,"IT服务Ⅱ",3],["20261118",41,24,4,"IT服务Ⅱ",7],["20261119",23,24,3,"半导体",3],["20261120",28,7,4,"元件",6],["20261123",146,24,5,"汽车零部",23],["20261124",55,68,4,"汽车零部",8],["20261125",51,30,5,"化学制药",8],["20261126",65,29,5,"元件",5],["20261127",417,42,6,"半导体",64]];
+
 /* 融资余额（沪深合计，单位亿元）· 由 backtest/fetch_margin.py 采集
    格式 [日期, 沪市, 深市, 合计]。A 股说「杠杆资金」就是融资余额。 */
 const MARGIN_SEED = [["20260929",13194.8,12519.9,25714.7],["20260930",12965.2,12359.0,25324.2],["20261008",12984.4,12380.3,25364.7],["20261009",12914.4,12304.5,25218.8],["20261012",12891.7,12280.2,25171.9],["20261013",12860.6,12220.6,25081.2],["20261014",12800.8,12174.1,24974.9],["20261015",12654.9,12006.7,24661.6],["20261016",12582.5,11935.1,24517.6],["20261019",12590.5,11864.5,24455.0],["20261020",12579.8,11853.8,24433.6],["20261021",12573.2,11850.7,24424.0],["20261022",12469.4,11721.6,24191.0],["20261023",12373.5,11574.7,23948.2],["20261026",12347.0,11545.6,23892.6],["20261027",12272.7,11459.3,23732.0],["20261028",12303.1,11449.5,23752.6],["20261029",12181.9,11309.6,23491.5],["20261030",11989.0,11089.1,23078.1],["20261102",11922.5,11028.6,22951.1],["20261103",11766.2,10864.0,22630.3],["20261104",11776.1,10867.5,22643.5],["20261105",11808.0,10901.8,22709.8],["20261106",11688.4,10786.3,22474.7],["20261109",11781.9,10813.5,22595.4],["20261110",11743.9,10837.6,22581.5],["20261111",11767.5,10888.9,22656.4],["20261112",11779.4,10883.9,22663.3],["20261113",11692.6,10805.2,22497.8],["20261116",11598.1,10685.6,22283.7],["20261117",11519.9,10577.8,22097.7],["20261118",11487.0,10523.0,22010.0],["20261119",11413.8,10441.4,21855.1],["20261120",11207.7,10230.2,21437.9],["20261123",11189.3,10158.7,21348.1],["20261124",11195.3,10154.9,21350.3],["20261125",11090.1,10052.7,21142.8],["20261126",11010.7,9975.2,20985.9]];
@@ -4587,6 +4592,55 @@ function renderRateTable(pts){
    数据源：沪市 stock_margin_sse（批量，单位元）、深市 stock_margin_szse（逐日，单位亿元）
    ⚠ 单位不一致，采集时已统一成亿元。深市接口偶尔 404，缺日会被自动跳过。
    ================================================================ */
+
+/* ================================================================
+   涨停数序列 · 斜率
+   ----------------------------------------------------------------
+   来自 11-27 复盘视频的五变量之一：
+     ① 涨停家数能不能维持三位数
+     ② 斜率比绝对值重要（斜率掉下来 = 情绪退潮）
+   软件原来只能看当天，看不到趋势，这里补上。
+
+   斜率定义：近 5 日涨停均值 ÷ 前 5 日涨停均值 − 1
+   ⚠ 只有 15 天样本（东财涨停池只保留约 15 天），所以斜率是「近 10 日的方向」，
+     不是长期趋势。随着每天累积会越来越有参考价值。
+   ================================================================ */
+const ZTS = { rows: [], src: null };
+
+async function ztSeriesLoad(){
+  const remote = await loadRemote('zt_series');
+  const items = remote && (remote.items || (Array.isArray(remote) ? remote : null));
+  if (items && items.length){
+    ZTS.rows = items;
+    ZTS.src = 'remote';
+    return;
+  }
+  ZTS.rows = (typeof ZT_SERIES_SEED !== 'undefined' ? ZT_SERIES_SEED : []).slice();
+  ZTS.src = 'seed';
+}
+
+/* 返回 {last5, prev5, slope} 或 null */
+function ztSlope(){
+  const a = (ZTS.rows || []).slice().sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+  if (a.length < 11) return null;
+  const tot = a.map(x => +x[1] || 0);
+  const last5 = tot.slice(-5).reduce((p, c) => p + c, 0) / 5;
+  const prev5 = tot.slice(-10, -5).reduce((p, c) => p + c, 0) / 5;
+  if (!(prev5 > 0)) return null;
+  return { last5: last5, prev5: prev5, slope: (last5 / prev5 - 1) * 100 };
+}
+
+/* 连续几天在三位数以上（≥100 家涨停） */
+function ztStreak(){
+  const a = (ZTS.rows || []).slice().sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+  let n = 0;
+  for (let i = a.length - 1; i >= 0; i--){
+    if ((+a[i][1] || 0) >= 100) n++;
+    else break;
+  }
+  return n;
+}
+
 /* ================================================================
    远程数据加载（部署到 GitHub Pages 后自动生效）
    ----------------------------------------------------------------
@@ -5373,6 +5427,25 @@ function renderZT(){
       const concColor = topPct >= 30 ? '#d05050' : (topPct >= 20 ? '#e0a030' : '#3a9');
 
       /* 两融余额：来自云端 margin 数据（可能还没加载，容错） */
+      /* 斜率：近 5 日涨停均值 ÷ 前 5 日 − 1。掉下来 = 情绪退潮 */
+      let slHtml = '';
+      try {
+        const sl = (typeof ztSlope === 'function') ? ztSlope() : null;
+        if (sl){
+          const c = sl.slope >= 50 ? '#d05050' : (sl.slope <= -30 ? '#3a9' : '#e0a030');
+          const st = (typeof ztStreak === 'function') ? ztStreak() : 0;
+          slHtml = '<div class="kpi" title="近5日涨停均值 ÷ 前5日 − 1。≥+50% 升温、≤−30% 退潮。样本仅'
+            + (ZTS.rows || []).length + '天（东财只留15天），是近10日方向不是长期趋势">'
+            + '<div class="kpi-k">涨停斜率</div>'
+            + '<div class="kpi-v" style="color:' + c + '">' + (sl.slope > 0 ? '+' : '') + sl.slope.toFixed(0) + '%'
+            + '<span class="dim" style="font-size:11px"> ' + sl.last5.toFixed(0) + '←' + sl.prev5.toFixed(0) + '</span></div></div>';
+          if (st >= 2){
+            slHtml += '<div class="kpi"><div class="kpi-k">三位数连击</div>'
+              + '<div class="kpi-v" style="color:#d05050">' + st + '<span class="dim" style="font-size:11px">天</span></div></div>';
+          }
+        }
+      } catch (e) {}
+
       let mgHtml = '<span class="dim">—</span>';
       try {
         if (typeof MARGIN !== 'undefined' && MARGIN.rows && MARGIN.rows.length){
@@ -5393,6 +5466,7 @@ function renderZT(){
         + '<div class="kpi"><div class="kpi-k">9:35 前涨停</div><div class="kpi-v">' + early + '</div></div>'
         + '<div class="kpi" title="涨停最多的板块占全场比例。≥30% 说明资金单方向抽水（存量博弈），能降下来才是有增量"><div class="kpi-k">主线集中度</div><div class="kpi-v" style="color:' + concColor + '">' + topPct.toFixed(0) + '%<span class="dim" style="font-size:11px"> ' + esc(topInd.slice(0, 6)) + '</span></div></div>'
         + '<div class="kpi" title="融资余额。反弹时两融没回升，说明推动的是 ETF 和游资，不是杠杆盘"><div class="kpi-k">两融余额</div><div class="kpi-v">' + mgHtml + '</div></div>'
+        + slHtml
         + '</div>';
     }
   }
@@ -8419,6 +8493,8 @@ function start(){
     try { await marginLoad(); renderMargin(); } catch (e) {}
     /* 大盘速率也拉远程：补上「几天没打开软件」的成交额缺口 */
     try { await marketLoad(); renderMktRate(); } catch (e) {}
+    /* 涨停数序列：用来算斜率，切到题材涨停页时才有用，提前拉 */
+    try { await ztSeriesLoad(); } catch (e) {}
   }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
   document.addEventListener('click', async () => {
@@ -8475,6 +8551,7 @@ if (typeof window !== 'undefined') {
                      runZT, dcZTPool, dcZBPool, ZT, renderZT, ztToSec, ztFollowEff,
                      refreshMktRate, renderMktRate, drawEtfChart, drawLevChart, drawAmtChart, RATE, MKT_RATE_SEED,
                      marketLoad, getMarketRemote: () => MARKET_REMOTE,
+                     ZTS, ztSeriesLoad, ztSlope, ztStreak,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
