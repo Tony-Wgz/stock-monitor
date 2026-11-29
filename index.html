@@ -5366,6 +5366,38 @@ async function _poolPaged(kind, date){
 async function dcZTPool(date){ return await _poolPaged('ZT', date); }
 async function dcZBPool(date){ return await _poolPaged('ZB', date); }
 
+/* 隔日溢价 = 昨日涨停的股票，今日平均涨跌幅。
+   衡量「接力有没有钱赚」—— 这是六阶段对照表里判断「退潮」的核心信号
+   （原文：「隔日溢价转负」= 退潮）。
+
+   取数：先找上一个有涨停数据的交易日，再批量拉那批股票的今日行情。
+   ⚠ 节假日只能靠「往前找有数据的那天」兜底，最多回溯 6 天。 */
+async function ztPremium(date){
+  const d0 = new Date(+date.slice(0,4), +date.slice(4,6)-1, +date.slice(6,8));
+  let prev = null, prevPool = null;
+  for (let back = 1; back <= 6; back++){
+    const d = new Date(d0.getTime() - back * 86400000);
+    const ds = d.getFullYear() + String(d.getMonth()+1).padStart(2,'0') + String(d.getDate()).padStart(2,'0');
+    if (d.getDay() === 0 || d.getDay() === 6) continue;      /* 跳过周末 */
+    try {
+      const p = await dcZTPool(ds);
+      if (p && p.pool && p.pool.length >= 5){ prev = ds; prevPool = p.pool; break; }
+    } catch (e) {}
+  }
+  if (!prev || !prevPool) return null;
+  const codes = prevPool.map(x => String(x.c)).filter(Boolean);
+  if (!codes.length) return null;
+  let quotes = [];
+  try { quotes = await quoteBatchTencent(codes); } catch (e) { return null; }
+  if (!quotes || !quotes.length) return null;
+  const pcts = quotes.map(q => q && q.pct).filter(v => v != null && isFinite(v));
+  if (pcts.length < 5) return null;
+  const avg = pcts.reduce((a,b)=>a+b,0) / pcts.length;
+  const win = pcts.filter(v => v > 0).length / pcts.length * 100;
+  return { prev: prev, n: pcts.length, avg: +avg.toFixed(2), win: +win.toFixed(0),
+           up: pcts.filter(v=>v>0).length, dn: pcts.filter(v=>v<0).length };
+}
+
 async function runZT(){
   if (ZT.state.loading) return;
   ZT.state.loading = true;
@@ -5388,6 +5420,10 @@ async function runZT(){
 
     ZT.state.rows = zt.pool;
     ZT.state.broken = zb.total || zb.pool.length;
+    /* 隔日溢价：需要额外拉昨日涨停池 + 实时行情，失败不影响主流程 */
+    ZT.state.premium = null;
+    setS('算隔日溢价…');
+    try { ZT.state.premium = await ztPremium(date); } catch (e) {}
     ZT.state.date = date;
     ZT.state.at = Date.now();
     renderZT();
@@ -5446,6 +5482,47 @@ function renderZT(){
         }
       } catch (e) {}
 
+      /* 隔日溢价：昨日涨停今日平均涨跌幅。转负 = 退潮信号 */
+      let prHtml = '';
+      try {
+        const pr = ZT.state.premium;
+        if (pr){
+          const c = pr.avg >= 2 ? '#d05050' : (pr.avg <= -1 ? '#3a9' : '#e0a030');
+          const v = (pr.avg > 0 ? '+' : '') + pr.avg.toFixed(2) + '%';
+          prHtml = '<div class="kpi" title="昨日涨停的 ' + pr.n + ' 只，今日平均涨跌幅。'
+            + '≥+2% 接力赚钱、≤−1% 接力亏钱（六阶段判断「退潮」的核心信号）">'
+            + '<div class="kpi-k">隔日溢价</div>'
+            + '<div class="kpi-v" style="color:' + c + '">' + v
+            + '<span class="dim" style="font-size:11px"> ' + pr.up + '涨/' + pr.dn + '跌</span></div></div>';
+        }
+      } catch (e) {}
+
+      /* 三锚点：高标（情绪）、指数（周期）、中军（资金真假）
+         来自 11-29 分享的第 36 页：「三者共振，才是值得出手的环境」 */
+      let anchorHtml = '';
+      try {
+        const lbMax = n ? Math.max.apply(null, rows.map(x => x.lbc || 1)) : 0;
+        const lbName = n ? (rows.find(x => (x.lbc || 1) === lbMax) || {}).n || '' : '';
+        const ma = (typeof MA60 !== 'undefined' && MA60.state && MA60.state.val) ? MA60.state : null;
+        const idxTxt = ma ? (ma.last >= ma.val ? '60MA上' : '60MA下') : '—';
+        const idxOk = ma ? (ma.last >= ma.val) : null;
+        /* 中军：最大板块里流通市值最大的那只（不是中军本身，但可作为资金承接的代理） */
+        const byInd2 = {};
+        rows.forEach(x => { const k = x.hybk || '其他'; (byInd2[k] = byInd2[k] || []).push(x); });
+        const topArr = byInd2[topInd] || [];
+        const mid = topArr.slice().sort((a,b) => (b.ltsz||0) - (a.ltsz||0))[0];
+        const midTxt = mid ? (esc(String(mid.n).slice(0,4)) + ' ' + ((mid.ltsz||0)/1e8).toFixed(0) + '亿') : '—';
+        const okCnt = (lbMax >= 3 ? 1 : 0) + (idxOk ? 1 : 0) + (mid ? 1 : 0);
+        const tone = okCnt >= 2 ? '#3a9' : '#e0a030';
+        anchorHtml = '<div class="kpi" style="flex:1.6 1 320px" title="三锚点：高标定情绪冷热、指数定周期方向、中军定资金真假。三者共振才是值得出手的环境（来自 11-29 分享第 36 页）">'
+          + '<div class="kpi-k">三锚点</div>'
+          + '<div class="kpi-v" style="font-size:13px;color:' + tone + '">'
+          + '高标 ' + lbMax + '板<span class="dim" style="font-size:11px">' + esc(String(lbName).slice(0,4)) + '</span>'
+          + ' · <span style="color:' + (idxOk ? '#d05050' : '#3a9') + '">' + idxTxt + '</span>'
+          + ' · 中军<span class="dim" style="font-size:11px">' + midTxt + '</span>'
+          + '</div></div>';
+      } catch (e) {}
+
       let mgHtml = '<span class="dim">—</span>';
       try {
         if (typeof MARGIN !== 'undefined' && MARGIN.rows && MARGIN.rows.length){
@@ -5467,6 +5544,8 @@ function renderZT(){
         + '<div class="kpi" title="涨停最多的板块占全场比例。≥30% 说明资金单方向抽水（存量博弈），能降下来才是有增量"><div class="kpi-k">主线集中度</div><div class="kpi-v" style="color:' + concColor + '">' + topPct.toFixed(0) + '%<span class="dim" style="font-size:11px"> ' + esc(topInd.slice(0, 6)) + '</span></div></div>'
         + '<div class="kpi" title="融资余额。反弹时两融没回升，说明推动的是 ETF 和游资，不是杠杆盘"><div class="kpi-k">两融余额</div><div class="kpi-v">' + mgHtml + '</div></div>'
         + slHtml
+        + prHtml
+        + anchorHtml
         + '</div>';
     }
   }
@@ -8551,7 +8630,7 @@ if (typeof window !== 'undefined') {
                      runZT, dcZTPool, dcZBPool, ZT, renderZT, ztToSec, ztFollowEff,
                      refreshMktRate, renderMktRate, drawEtfChart, drawLevChart, drawAmtChart, RATE, MKT_RATE_SEED,
                      marketLoad, getMarketRemote: () => MARKET_REMOTE,
-                     ZTS, ztSeriesLoad, ztSlope, ztStreak,
+                     ZTS, ztSeriesLoad, ztSlope, ztStreak, ztPremium,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
