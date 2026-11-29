@@ -5372,6 +5372,16 @@ async function dcZBPool(date){ return await _poolPaged('ZB', date); }
 
    取数：先找上一个有涨停数据的交易日，再批量拉那批股票的今日行情。
    ⚠ 节假日只能靠「往前找有数据的那天」兜底，最多回溯 6 天。 */
+/* 当前数据的最后交易日（用涨停序列的最后一天，没有就用今天） */
+function lastTradeDate(){
+  try {
+    const a = (ZTS.rows || []).slice().sort((x,y)=>String(x[0]).localeCompare(String(y[0])));
+    if (a.length) return String(a[a.length-1][0]);
+  } catch (e) {}
+  const d = new Date();
+  return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+}
+
 async function ztPremium(date){
   const d0 = new Date(+date.slice(0,4), +date.slice(4,6)-1, +date.slice(6,8));
   let prev = null, prevPool = null;
@@ -5397,8 +5407,15 @@ async function ztPremium(date){
   if (pcts.length < 5) return null;
   const avg = pcts.reduce((a,b)=>a+b,0) / pcts.length;
   const win = pcts.filter(v => v > 0).length / pcts.length * 100;
+  /* ⚠ 关键校验：如果「昨日」就是最后一个交易日，那实时行情算出来的是
+     「昨日涨停股在昨日的涨幅」，不是隔日溢价（会很荒谬地接近涨跌停板）。
+     这种情况说明下个交易日还没到，应该标记为待更新。 */
+  const lastBar = (typeof MA60 !== 'undefined' && MA60.state && MA60.state.last != null)
+    ? MA60.state.val : null;
+  const stale = (prev === lastTradeDate());
   return { prev: prev, n: pcts.length, avg: +avg.toFixed(2), win: +win.toFixed(0),
-           up: pcts.filter(v=>v>0).length, dn: pcts.filter(v=>v<0).length };
+           up: pcts.filter(v=>v>0).length, dn: pcts.filter(v=>v<0).length,
+           stale: stale };
 }
 
 async function runZT(){
@@ -5494,13 +5511,22 @@ function renderZT(){
       try {
         const pr = ZT.state.premium;
         if (pr){
-          const c = pr.avg >= 2 ? '#d05050' : (pr.avg <= -1 ? '#3a9' : '#e0a030');
-          const v = (pr.avg > 0 ? '+' : '') + pr.avg.toFixed(2) + '%';
-          prHtml = '<div class="kpi" title="昨日涨停的 ' + pr.n + ' 只，今日平均涨跌幅。'
-            + '≥+2% 接力赚钱、≤−1% 接力亏钱（六阶段判断「退潮」的核心信号）">'
-            + '<div class="kpi-k">隔日溢价</div>'
-            + '<div class="kpi-v" style="color:' + c + '">' + v
-            + '<span class="dim" style="font-size:11px"> ' + pr.up + '涨/' + pr.dn + '跌</span></div></div>';
+          if (pr.stale){
+            /* 昨日就是最后交易日 → 下个交易日还没到，无法算隔日溢价 */
+            prHtml = '<div class="kpi" title="需要「昨日涨停股在下一个交易日的表现」。'
+              + '当前昨日（' + pr.prev + '）就是最后一个交易日，下个交易日还没到，所以暂时无法计算">'
+              + '<div class="kpi-k">隔日溢价</div>'
+              + '<div class="kpi-v" style="color:#6a6a74;font-size:13px">待下个交易日'
+              + '<span class="dim" style="font-size:11px"> 昨=' + pr.prev.slice(4) + '</span></div></div>';
+          } else {
+            const c = pr.avg >= 2 ? '#d05050' : (pr.avg <= -1 ? '#3a9' : '#e0a030');
+            const v = (pr.avg > 0 ? '+' : '') + pr.avg.toFixed(2) + '%';
+            prHtml = '<div class="kpi" title="' + pr.prev + ' 涨停的 ' + pr.n + ' 只，今日平均涨跌幅。'
+              + '≥+2% 接力赚钱、≤−1% 接力亏钱（六阶段判断「退潮」的核心信号）">'
+              + '<div class="kpi-k">隔日溢价</div>'
+              + '<div class="kpi-v" style="color:' + c + '">' + v
+              + '<span class="dim" style="font-size:11px"> ' + pr.up + '涨/' + pr.dn + '跌</span></div></div>';
+          }
         }
       } catch (e) {}
 
