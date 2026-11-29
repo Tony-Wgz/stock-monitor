@@ -1,0 +1,24 @@
+name: moneyflow-test
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: install
+        run: pip install --quiet akshare pandas requests
+      - name: market fund flow
+        run: |
+          python -c "
+import akshare as ak, warnings
+warnings.filterwarnings('ignore')
+try:
+    df = ak.stock_market_fund_flow()
+    print('COLS:', list(df.columns))
+    print(df.tail(3).to_string())
+except Exception as e:
+    print('FAIL:', type(e).__name__, str(e)[:200])
+"
