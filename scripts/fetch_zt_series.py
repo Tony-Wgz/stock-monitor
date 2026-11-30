@@ -121,9 +121,12 @@ def main():
     by_date = load_series()
     before = len(by_date)
     got = dup = empty = 0
+    today_str = datetime.date.today().strftime("%Y%m%d")
 
     for ds in sorted(dates):
-        if ds in by_date:
+        # ⚠ 今天总是重采：盘中采的数据只是快照（11-30 早盘 80 家 vs 收盘 227 家），
+        #   不能当成最终值。历史日期已经有了就跳过，省时间。
+        if ds in by_date and ds != today_str:
             continue
         zt = fetch_pool("ZT", ds)
         if not zt:
