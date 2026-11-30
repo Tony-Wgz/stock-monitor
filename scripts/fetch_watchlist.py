@@ -32,6 +32,15 @@ SERIES = os.path.join(OUT, "watchlist.json")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
+# 固定跟踪：用户点名要看的标的，每天记录表现，用来验证「推荐到底对不对」。
+# 2026-11-30 加入：商业航天三只 + 卫星 ETF。
+PINNED = {
+    "600879": "航天电子",
+    "000547": "航天发展",
+    "000901": "航天科技",
+    "563230": "卫星ETF",
+}
+
 
 def http(u, timeout=20, ref="https://gu.qq.com/", enc="gbk", retries=2):
     last = None
@@ -48,7 +57,8 @@ def http(u, timeout=20, ref="https://gu.qq.com/", enc="gbk", retries=2):
 
 
 def px(code):
-    return ("sh" if code.startswith(("6", "9")) else "sz") + code
+    """5 开头是沪市 ETF（512480/563230 等），别误判成深市"""
+    return ("sh" if code.startswith(("5", "6", "9")) else "sz") + code
 
 
 def universe():
@@ -128,14 +138,30 @@ def quotes(codes, batch=200):
 
 
 def daily(code, n=60):
-    """拉日 K（前复权），返回 [(close, vol)]"""
-    u = (f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?"
-         f"param={px(code)},day,,,{n},qfq")
+    """拉日 K，返回 [(close, vol)]。腾讯优先，新浪兜底。
+
+    ⚠ 2026-11-30 起腾讯的 web.ifzq 间歇性返回 501（Not Implemented），
+      同一天里连续几次成功几次 501。所以必须有备胎，否则候选池整个失效
+      （当天就出现过「初筛 122 只，二筛 0 只」——日K全拿不到）。
+    """
+    # 1) 腾讯（前复权）
     try:
+        u = (f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?"
+             f"param={px(code)},day,,,{n},qfq")
         j = json.loads(http(u, enc="utf-8"))
         d = (j.get("data") or {}).get(px(code)) or {}
         rows = d.get("qfqday") or d.get("day") or []
-        return [(float(r[2]), float(r[5])) for r in rows if len(r) >= 6]
+        out = [(float(r[2]), float(r[5])) for r in rows if len(r) >= 6]
+        if len(out) >= 25:
+            return out
+    except Exception:
+        pass
+    # 2) 新浪兜底（不复权，但 20 日内的涨幅/量比够用）
+    try:
+        u = ("http://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+             f"CN_MarketData.getKLineData?symbol={px(code)}&scale=240&ma=no&datalen={n}")
+        arr = json.loads(http(u, ref="https://finance.sina.com.cn/", enc="utf-8"))
+        return [(float(x["close"]), float(x["volume"])) for x in arr if x.get("close")]
     except Exception:
         return []
 
@@ -216,6 +242,35 @@ def main():
         })
         time.sleep(0.15)
 
+    # 固定跟踪：不问条件，每天都记
+    pinned_rows = []
+    try:
+        pq = quotes(list(PINNED.keys()))
+        for code, nm in PINNED.items():
+            d = pq.get(code)
+            if not d:
+                continue
+            rows = daily(code, n=30)
+            m = None
+            if rows and len(rows) >= 6:
+                cl = [r[0] for r in rows]
+                m = {"r5": (cl[-1] / cl[-6] - 1) * 100 if len(cl) > 6 else None,
+                     "r20": (cl[-1] / cl[-21] - 1) * 100 if len(cl) > 21 else None}
+            pinned_rows.append({
+                "code": code, "name": nm, "pct": round(d["pct"], 2),
+                "strength": round(d["strength"], 2), "net": round(d["net"], 2),
+                "amt": round(d["amt"], 2),
+                "r5": round(m["r5"], 2) if (m and m.get("r5") is not None) else None,
+                "r20": round(m["r20"], 2) if (m and m.get("r20") is not None) else None,
+            })
+            time.sleep(0.15)
+        print(f"固定跟踪 {len(pinned_rows)} 只：")
+        for x in pinned_rows:
+            print(f"  {x['code']:<8}{x['name']:<10}{x['pct']:>+7.2f}%"
+                  f"{x['strength']:>+8.1f}%{(x['r5'] or 0):>+8.1f}%{(x['r20'] or 0):>+8.1f}%")
+    except Exception as e:
+        print(f"  固定跟踪失败：{type(e).__name__}")
+
     picked.sort(key=lambda x: -x["strength"])
     print(f"二筛（20日涨<{a.max_r20}% 量比{a.min_vr}~{a.max_vr}）：{len(picked)} 只\n")
 
@@ -229,7 +284,7 @@ def main():
                 hist[it.get("d")] = it
         except Exception:
             pass
-    hist[today] = {"d": today, "picks": picked}
+    hist[today] = {"d": today, "picks": picked, "pinned": pinned_rows}
     keep = [hist[k] for k in sorted(hist)][-120:]
     json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
                "rule": {"minStr": a.min_str, "minNet": a.min_net, "maxPct": a.max_pct,
