@@ -56,6 +56,7 @@ jobs:
           if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
           if [ -f data/watchlist.json ]; then cp data/watchlist.json scripts/watchlist/watchlist.json; echo "wl ok"; fi
           if [ -f data/moneyflow.json ]; then mkdir -p scripts/moneyflow && cp data/moneyflow.json scripts/moneyflow/moneyflow.json; echo "mf ok"; fi
+          if [ -f data/zt_series.json ]; then python -c "import json;d=json.load(open('data/zt_series.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/zt_series/zt_series.json','w'),ensure_ascii=False)"; echo "zt ok"; fi
           if [ -f data/market.json ]; then python -c "import json;d=json.load(open('data/market.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/market/market_series.json','w'),ensure_ascii=False)"; echo "market ok"; fi
 
       - name: etf shares
