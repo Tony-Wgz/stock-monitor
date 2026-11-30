@@ -54,7 +54,7 @@ jobs:
       - name: zt series
         continue-on-error: true
         working-directory: scripts
-        run: python fetch_zt_series.py --backfill 4
+        run: python fetch_zt_series.py --backfill 10
 
       - name: collect into data/
         run: |
