@@ -5,13 +5,38 @@ on:
   schedule:
     - cron: '0 9 * * 1-5'      # 北京时间 17:00（当晚先采一遍）
     - cron: '0 1 * * 2-6'      # 北京时间 09:00（次日补采：深交所融资余额 T+1 才公布）
+    - cron: '0 9-14 * * 1-5'   # 兜底：北京 17~22 点每小时查一次，当天没更新就补跑
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      need: ${{ steps.chk.outputs.need }}
+    steps:
+      - name: decide
+        id: chk
+        run: |
+          set -e
+          TODAY=$(date -u +%Y%m%d)
+          # 周末不跑（北京时间周一~周五 = UTC 周一~周五 的 9~14 点，已经是工作日）
+          M=$(curl -s --max-time 20 https://tony-wgz.github.io/stock-monitor/data/market.json \
+              | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['items'][-1][0] if d.get('items') else '')" || echo "")
+          echo "today=$TODAY market_last=$M"
+          if [ -n "$M" ] && [ "$M" = "$TODAY" ]; then
+            echo "need=false" >> $GITHUB_OUTPUT
+            echo "当天数据已更新，跳过"
+          else
+            echo "need=true" >> $GITHUB_OUTPUT
+            echo "当天数据未更新，补跑"
+          fi
+
   fetch:
+    needs: guard
+    if: needs.guard.outputs.need == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
