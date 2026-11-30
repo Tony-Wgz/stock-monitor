@@ -19,6 +19,7 @@
 """
 import argparse
 import json
+import re
 import os
 import sys
 import time
@@ -51,23 +52,42 @@ def px(code):
 
 
 def universe():
-    """全市场代码：优先东财，退回到腾讯的沪深列表"""
-    # 东财 clist（Actions 的 IP 一般没被限流）
-    u = ("https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2"
-         "&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048&fields=f12,f13")
-    try:
-        j = json.loads(http(u, ref="https://quote.eastmoney.com/", enc="utf-8"))
-        rows = (j.get("data") or {}).get("diff") or []
-        if isinstance(rows, dict):
-            rows = list(rows.values())
-        out = [str(r.get("f12")) for r in rows if r.get("f12")]
-        out = [c for c in out if len(c) == 6 and c.isdigit()]
-        if len(out) > 3000:
-            print(f"  东财全市场 {len(out)} 只")
-            return out
-    except Exception as e:
-        print(f"  东财全市场失败：{type(e).__name__}")
-    print("  无法取得全市场代码，退出")
+    """全市场代码：走 datacenter-web（和 push2 不同域名，限流策略不同）
+
+    ⚠ push2 的 clist 接口在本机和 Actions 里都被封（RemoteDisconnected），
+      但 datacenter-web 稳定可用。软件里 dcUniverse 用的也是这个。
+    """
+    out = []
+    for page in range(1, 13):
+        u = ("https://datacenter-web.eastmoney.com/api/data/v1/get?"
+             "reportName=RPT_DMSK_TS_STOCKNEW&columns=SECURITY_CODE"
+             f"&pageSize=500&pageNumber={page}"
+             "&sortColumns=SECURITY_CODE&sortTypes=1&callback=cb")
+        try:
+            txt = http(u, ref="https://data.eastmoney.com/", enc="utf-8")
+        except Exception as e:
+            print(f"  datacenter 第 {page} 页失败：{type(e).__name__}")
+            break
+        m = re.search(r"cb\((.*)\)\s*;?\s*$", txt, re.S)
+        if not m:
+            print(f"  datacenter 第 {page} 页解析失败")
+            break
+        try:
+            j = json.loads(m.group(1))
+        except Exception:
+            break
+        rows = (j.get("result") or {}).get("data") or []
+        for r in rows:
+            c = str(r.get("SECURITY_CODE") or "")
+            if len(c) == 6 and c.isdigit():
+                out.append(c)
+        if len(rows) < 500:
+            break
+        time.sleep(0.2)
+    if len(out) > 3000:
+        print(f"  全市场 {len(out)} 只（datacenter）")
+        return out
+    print(f"  只拿到 {len(out)} 只，不够")
     return []
 
 
