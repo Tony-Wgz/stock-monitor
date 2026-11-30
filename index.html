@@ -329,6 +329,9 @@
     <span>盘前计划 <span class="meta">市道仓位 · 隔夜外盘 · 上次筛选 · 观察清单 · 关键位</span></span>
     <span class="meta"><button onclick="refreshPreMarket()">↻ 重新生成</button></span>
   </div>
+  <div id="calBox" style="margin:0 0 10px;padding:10px 12px;background:#141519;border:1px solid #26262e;border-radius:8px;font-size:12.5px;line-height:1.6">
+    <span class="dim">事件日历 · 加载中…</span>
+  </div>
   <div id="preBox"><div class="hint">点右上「重新生成」（每个交易日开盘前会自动跑一次）</div></div>
 </div>
 
@@ -5189,6 +5192,57 @@ async function refreshMA60(){
   return MA60.state;
 }
 
+/* 事件日历：由 scripts/fetch_calendar.py 每天从新闻里提取未来事件
+   ⚠ 召回率约 40%（新闻只给 100 字摘要），所以这是「候选」不是「全量」，
+     真要用还得人工补巨潮/东财日历。 */
+const CAL = { items: [], src: null };
+async function calLoad(){
+  try {
+    const j = await loadRemote('calendar');
+    if (j && Array.isArray(j.items)){ CAL.items = j.items; CAL.src = 'remote'; return true; }
+  } catch (e) {}
+  return false;
+}
+function renderCal(){
+  const box = $('calBox');
+  if (!box) return;
+  const a = (CAL.items || []).slice().sort((x,y)=>String(x.date).localeCompare(String(y.date)));
+  if (!a.length){
+    box.innerHTML = '<div style="margin-bottom:4px"><b>事件日历</b> '
+      + '<span class="dim" style="font-size:11px">每天 17:00 云端自动生成</span></div>'
+      + '<span class="dim">今天没有提取到未来事件（新闻摘要里很少带日期，属于正常）</span>';
+    return;
+  }
+  const byDate = {};
+  a.forEach(x => { (byDate[x.date] = byDate[x.date] || []).push(x); });
+  const dates = Object.keys(byDate).sort();
+  const rows = dates.map(d => {
+    const arr = byDate[d];
+    const dd = d.slice(4, 6) + '-' + d.slice(6, 8);
+    const days = arr[0].days;
+    const items = arr.slice(0, 4).map(x => {
+      const star = '★'.repeat(Math.min(5, x.level || 3));
+      const sec = (x.sector || []).filter(Boolean).slice(0, 3).join('/') || '—';
+      const c = (x.level || 3) >= 4 ? '#d05050' : '#9a9aa4';
+      return '<div style="padding:2px 0;border-bottom:1px solid #1e1e26">'
+        + '<span style="color:' + c + ';font-size:11px">' + star + '</span> '
+        + '<span class="dim" style="font-size:11px">[' + esc(sec) + ']</span> '
+        + esc(String(x.title || '').slice(0, 70)) + '</div>';
+    }).join('');
+    return '<div style="margin-bottom:7px">'
+      + '<div style="color:#e0a030;font-weight:600">' + dd
+      + ' <span class="dim" style="font-weight:400;font-size:11px">'
+      + (days === 0 ? '今天' : days + ' 天后') + ' · ' + arr.length + ' 条</span></div>'
+      + items
+      + (arr.length > 4 ? '<div class="dim" style="font-size:11px">…还有 ' + (arr.length - 4) + ' 条</div>' : '')
+      + '</div>';
+  }).join('');
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
+    + '<span><b>事件日历</b> <span class="dim">' + a.length + ' 条 · ' + dates.length + ' 天</span></span>'
+    + '<span class="dim" style="font-size:11px">新闻自动提取，覆盖率约 40%，重要事件请人工核对巨潮/东财日历</span></div>'
+    + rows;
+}
+
 function renderMA60(){
   const s = MA60.state;
   const el = $('ma60Box');
@@ -8875,6 +8929,7 @@ function showTab(key){
   }
   if (key === 'screen') setTimeout(() => { try { renderWL(); } catch (e) {} }, 30);
   if (key === 'funnel') renderFunnel();
+  if (key === 'pre'){ try { renderCal(); } catch (e) {} }
   if (key === 'pre' && !FSTATE.pre) refreshPreMarket();
   if (key === 'cb' && !CB.state.rows.length) runCB();
   if (key === 'rate') {
@@ -8915,6 +8970,7 @@ function start(){
     try { await ztSeriesLoad(); } catch (e) {}
     try { await mfLoad(); } catch (e) {}
     try { brokerLoad(); } catch (e) {}
+    try { await calLoad(); renderCal(); } catch (e) {}
     try { await wlLoad(); renderWL(); } catch (e) {}
   }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
@@ -8977,6 +9033,7 @@ if (typeof window !== 'undefined') {
                      BROKER, brokerLoad, brokerSignal,
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
+                     CAL, calLoad, renderCal,
                      refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
