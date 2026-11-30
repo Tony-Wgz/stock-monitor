@@ -319,7 +319,8 @@ def _extract_one(sent, today, horizon, src_date, out):
                     except ValueError:
                         continue
                 days = (dt - today).days
-                # 只要「未来」：今天及以前的不算前瞻（当天的多半是复盘）
+                # 只做前瞻：今天的不留（当天新闻 80% 是公司公告，噪音太大）。
+                # 今天为什么涨，看「题材涨停」页的板块分组 + 新闻搜索更直接。
                 if days < 1 or days > horizon:
                     continue
                 out.append({
