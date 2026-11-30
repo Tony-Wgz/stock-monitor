@@ -5224,10 +5224,29 @@ function renderCal(){
       const star = '★'.repeat(Math.min(5, x.level || 3));
       const sec = (x.sector || []).filter(Boolean).slice(0, 3).join('/') || '—';
       const c = (x.level || 3) >= 4 ? '#d05050' : '#9a9aa4';
+      /* 事件 × 动量交叉：看这个事件的板块今天排第几 */
+      let cross = '';
+      try {
+        const ranked = Object.values(GROUP_SNAP.data).sort((a, b) => b.avg - a.avg);
+        if (ranked.length){
+          for (const sname of (x.sector || [])){
+            const hit = GROUP_SNAP.data[sname];
+            if (!hit) continue;
+            const pos = ranked.findIndex(g => g.name === sname) + 1;
+            if (pos <= 3){
+              cross += ' <span style="color:#d05050;font-size:10.5px">共振 ' + esc(sname)
+                    + '第' + pos + '(' + (hit.avg > 0 ? '+' : '') + hit.avg.toFixed(1) + '%)</span>';
+            } else if (pos >= ranked.length - 2){
+              cross += ' <span style="color:#3a9;font-size:10.5px">背离 ' + esc(sname)
+                    + '第' + pos + '(' + (hit.avg > 0 ? '+' : '') + hit.avg.toFixed(1) + '%)</span>';
+            }
+          }
+        }
+      } catch (e) {}
       return '<div style="padding:2px 0;border-bottom:1px solid #1e1e26">'
         + '<span style="color:' + c + ';font-size:11px">' + star + '</span> '
         + '<span class="dim" style="font-size:11px">[' + esc(sec) + ']</span> '
-        + esc(String(x.title || '').slice(0, 70)) + '</div>';
+        + esc(String(x.title || '').slice(0, 70)) + cross + '</div>';
     }).join('');
     return '<div style="margin-bottom:7px">'
       + '<div style="color:#e0a030;font-weight:600">' + dd
@@ -5239,7 +5258,9 @@ function renderCal(){
   }).join('');
   box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
     + '<span><b>事件日历</b> <span class="dim">' + a.length + ' 条 · ' + dates.length + ' 天</span></span>'
-    + '<span class="dim" style="font-size:11px">新闻自动提取，覆盖率约 40%，重要事件请人工核对巨潮/东财日历</span></div>'
+    + '<span class="dim" style="font-size:11px">事件来自新闻自动提取（覆盖率约 40%）。'
+    + '「共振」= 该板块今天排涨幅前 3，「背离」= 排后 3。'
+    + '以板块动量为主、事件为辅，不要反过来用</span></div>'
     + rows;
 }
 
@@ -7476,6 +7497,10 @@ function heatVisible(){
    为什么不直接用东财「行业资金流」：那个走日报接口，盘中不生成；
    而东财 push2 盘中限流，拿不到 f100(行业) / f62(主力净额)。
    所以用「腾讯实时行情 + 预定义代表股」算，不依赖东财。 */
+/* 16 组板块的最新涨跌缓存：事件日历要拿它做「事件 × 动量」交叉
+   {组名: {avg, up, dn}} */
+const GROUP_SNAP = { at: 0, data: {} };
+
 const TECH_GROUPS = {
   '华为链':   ['300339','000158','002261','301236','600410'],
   '芯片设备': ['002371','603986','688012','688630'],
@@ -7526,6 +7551,11 @@ async function refreshTechGroups(){
     okCnt += pcts.length;
     out.push({ name: name, avg: pcts.reduce((a,b)=>a+b,0)/pcts.length, up: up, dn: dn, n: pcts.length });
   });
+  // 存一份快照给事件日历用
+  GROUP_SNAP.data = {};
+  out.forEach(g => { GROUP_SNAP.data[g.name] = g; });
+  GROUP_SNAP.at = Date.now();
+
   const ord = (typeof GROUP_ORDER !== 'undefined') ? GROUP_ORDER : [];
   out.sort((a, b) => {
     const ia = ord.indexOf(a.name), ib = ord.indexOf(b.name);
@@ -9033,7 +9063,7 @@ if (typeof window !== 'undefined') {
                      BROKER, brokerLoad, brokerSignal,
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
-                     CAL, calLoad, renderCal,
+                     CAL, calLoad, renderCal, GROUP_SNAP,
                      refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
