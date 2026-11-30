@@ -262,6 +262,13 @@
     <span>行业热力 <span class="meta">面积=成交额 · 颜色=涨跌幅</span></span>
     <span class="meta"><span id="heatMeta">—</span> <button onclick="drawHeatmap()" style="margin-left:8px">↻ 重绘</button></span>
   </div>
+  <div class="col-title" style="margin-top:2px">
+    <span>科技分组 <span class="meta">同一顶帽子下的分化——跌的和涨的可能是两批票</span></span>
+    <span class="meta"><span id="tgMeta">—</span>
+      <button onclick="refreshTechGroups()" style="margin-left:8px">↻ 刷新</button></span>
+  </div>
+  <div id="techGroups" style="display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px"></div>
+
   <div id="heatWrap" style="position:relative;width:100%;height:min(72vh,620px);min-height:320px">
     <canvas id="heatCanvas" style="width:100%;height:100%;display:block;border-radius:8px;background:#141519"></canvas>
   </div>
@@ -7263,6 +7270,59 @@ function heatVisible(){
   return !!(el && el.classList && typeof el.classList.contains === 'function' && el.classList.contains('active'));
 }
 /* 日报快照没有成交额，热力图需要它 → 优先用 liveSnapshot（腾讯/东财报价都带成交额） */
+/* 科技分组：同一顶「科技」帽子下面，涨的可能是完全不同的一批票。
+   2026-11-30 实测：华为链 +10.80%、芯片设备 +6.12%、机器人 +4.96%、
+   软件 -1.16%、算力硬件 -3.29% —— 分化比总量更能说明资金意图。 */
+const TECH_GROUPS = {
+  '华为链':   ['300339','000158','002261','301236','600410'],
+  '芯片设备': ['002371','603986','688012','688630'],
+  '机器人':   ['300124','002747','688017','603960'],
+  '软件':     ['688111','600588','002230'],
+  '算力硬件': ['300308','300502','300394','688256','601138','300476','000725','688981'],
+};
+
+async function refreshTechGroups(){
+  const box = $('techGroups'), meta = $('tgMeta');
+  if (!box) return;
+  if (meta) meta.textContent = '读取中…';
+  const all = [];
+  Object.values(TECH_GROUPS).forEach(a => all.push(...a));
+  let qm = null;
+  try { qm = await quoteBatchTencent(all); } catch (e) { if (meta) meta.textContent = '腾讯失败'; return; }
+  const px = new Map();
+  if (qm) qm.forEach((v,k) => px.set(k, v));
+
+  const out = [];
+  let okCnt = 0;
+  Object.keys(TECH_GROUPS).forEach(name => {
+    const codes = TECH_GROUPS[name];
+    const pcts = [];
+    let up = 0, dn = 0;
+    codes.forEach(c => {
+      const q = px.get(c);
+      if (!q || q.pct == null) return;
+      pcts.push(q.pct);
+      if (q.pct > 0) up++; else if (q.pct < 0) dn++;
+    });
+    if (!pcts.length) return;
+    okCnt += pcts.length;
+    out.push({ name: name, avg: pcts.reduce((a,b)=>a+b,0)/pcts.length, up: up, dn: dn, n: pcts.length });
+  });
+  out.sort((a,b) => b.avg - a.avg);
+
+  box.innerHTML = out.map(g => {
+    const c = g.avg >= 3 ? '#d05050' : (g.avg >= 0.5 ? '#e07050' : (g.avg <= -2 ? '#3a9' : (g.avg < 0 ? '#5ab' : '#8a8a94')));
+    return '<div style="flex:1 1 150px;min-width:140px;padding:9px 11px;border:1px solid #2a2a32;'
+      + 'border-radius:9px;background:#1a1b20">'
+      + '<div style="font-size:12px;color:#9a9aa4">' + esc(g.name) + '</div>'
+      + '<div style="font-size:19px;font-weight:700;color:' + c + ';line-height:1.35">'
+      + (g.avg > 0 ? '+' : '') + g.avg.toFixed(2) + '%</div>'
+      + '<div style="font-size:11px;color:#6a6a74">' + g.up + '涨 / ' + g.dn + '跌</div>'
+      + '</div>';
+  }).join('');
+  if (meta) meta.textContent = okCnt + ' 只 · ' + new Date().toTimeString().slice(0,8);
+}
+
 async function drawHeatmap(){
   let srcRows = (S.heatRows || []).filter(r => r && r.amount > 0);
   if (srcRows.length < 1000 && !heatBusy){
@@ -8742,6 +8802,7 @@ if (typeof window !== 'undefined') {
                      ZTS, ztSeriesLoad, ztSlope, ztStreak, ztPremium,
                      MF, mfLoad, mfLatest,
                      BROKER, brokerLoad, brokerSignal,
+                     TECH_GROUPS, refreshTechGroups,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
