@@ -336,6 +336,9 @@
   <div id="ledgerCard" style="margin:0 0 10px;padding:9px 12px;background:#141519;border:1px solid #26262e;border-radius:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12.5px;line-height:1.5">
     <span class="dim">信号台账 · 加载中…</span>
   </div>
+  <div id="watchPool" style="margin:0 0 10px;padding:9px 12px;background:#141519;border:1px solid #26262e;border-radius:8px;font-size:12.5px;line-height:1.55">
+    <span class="dim">候选池 · 加载中…</span>
+  </div>
   <div class="hint" id="screenMainNote" style="margin:0 0 8px"></div>
   <div class="watch-bar">
     <select id="stratSel">
@@ -975,6 +978,60 @@ async function dcRank(dir, size){
 }
 
 /* 3.2 全主板代码表（一天一次，localStorage 缓存） */
+/* 候选池：每天收盘后由 scripts/fetch_watchlist.py 筛出
+   「净主动强度 >8% + 净额 >0.2亿 + 当日涨幅 0~5% + 20日涨幅 <15% + 量比 1.1~2.5」
+   ⚠ 这套阈值是直觉拼的，没经过回测验证 —— 先记录，攒够数据再验证 */
+const WL = { items: [], src: null };
+async function wlLoad(){
+  try {
+    const j = await loadRemote('watchlist');
+    const items = j && j.items;
+    if (Array.isArray(items) && items.length){ WL.items = items; WL.src = 'remote'; return true; }
+  } catch (e) {}
+  return false;
+}
+function renderWL(){
+  const box = $('watchPool');
+  if (!box) return;
+  const a = (WL.items || []).slice().sort((x,y)=>String(x.d).localeCompare(String(y.d)));
+  if (!a.length){
+    box.innerHTML = '<span class="dim">候选池 · 还没有数据（每天收盘后由云端筛一次）</span>';
+    return;
+  }
+  const last = a[a.length-1];
+  const picks = last.picks || [];
+  const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
+    + '<span><b>候选池</b> <span class="dim">' + last.d + ' · ' + picks.length + ' 只</span></span>'
+    + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 量比1.1~2.5</span></div>';
+  if (!picks.length){
+    box.innerHTML = head + '<span class="dim">当天没有符合条件的标的</span>';
+    return;
+  }
+  const rows = picks.map(x => {
+    const c = x.strength >= 20 ? '#d05050' : (x.strength >= 12 ? '#e07050' : '#e0a030');
+    return '<tr style="border-bottom:1px solid #22222a">'
+      + '<td style="padding:3px 6px;font-family:ui-monospace,monospace">' + esc(x.code) + '</td>'
+      + '<td style="padding:3px 6px">' + esc(x.name) + '</td>'
+      + '<td style="padding:3px 6px;text-align:right;color:' + (x.pct>0?'#e05555':'#3ecf6a') + '">'
+      + (x.pct>0?'+':'') + x.pct.toFixed(2) + '%</td>'
+      + '<td style="padding:3px 6px;text-align:right;color:' + c + ';font-weight:600">'
+      + (x.strength>0?'+':'') + x.strength.toFixed(1) + '%</td>'
+      + '<td style="padding:3px 6px;text-align:right">' + (x.net>0?'+':'') + x.net.toFixed(2) + '亿</td>'
+      + '<td style="padding:3px 6px;text-align:right" class="dim">' + (x.r5==null?'—':(x.r5>0?'+':'')+x.r5.toFixed(1)+'%') + '</td>'
+      + '<td style="padding:3px 6px;text-align:right" class="dim">' + (x.r20==null?'—':(x.r20>0?'+':'')+x.r20.toFixed(1)+'%') + '</td>'
+      + '<td style="padding:3px 6px;text-align:right" class="dim">' + (x.vr==null?'—':x.vr.toFixed(2)) + '</td>'
+      + '</tr>';
+  }).join('');
+  box.innerHTML = head
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px">'
+    + '<thead><tr style="color:#8a8a94;border-bottom:1px solid #2a2a32">'
+    + '<th style="text-align:left;padding:2px 6px">代码</th><th style="text-align:left;padding:2px 6px">名称</th>'
+    + '<th style="text-align:right;padding:2px 6px">当日</th><th style="text-align:right;padding:2px 6px">强度</th>'
+    + '<th style="text-align:right;padding:2px 6px">净额</th><th style="text-align:right;padding:2px 6px">5日</th>'
+    + '<th style="text-align:right;padding:2px 6px">20日</th><th style="text-align:right;padding:2px 6px">量比</th>'
+    + '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
 async function dcUniverse(includeAll){
   const key = 'uni_' + (includeAll ? 'all_' : '') + todayStr();
   return CACHE.get(key, 6*3600*1000, async () => {
@@ -8715,7 +8772,11 @@ function showTab(key){
   });
   if (key === 'tech' && techState) setTimeout(() => drawChart(techState.ind, techState.rows), 30);
   if (key === 'market' && Date.now() - lastMarketTs > 30000) refreshMarket();   // 切回大盘时若超过 30 秒就刷
-  if (key === 'heat') setTimeout(drawHeatmap, 30);
+  if (key === 'heat'){
+    setTimeout(drawHeatmap, 30);
+    setTimeout(() => { try { refreshTechGroups(); } catch (e) {} }, 80);
+  }
+  if (key === 'screen') setTimeout(() => { try { renderWL(); } catch (e) {} }, 30);
   if (key === 'funnel') renderFunnel();
   if (key === 'pre' && !FSTATE.pre) refreshPreMarket();
   if (key === 'cb' && !CB.state.rows.length) runCB();
@@ -8757,6 +8818,7 @@ function start(){
     try { await ztSeriesLoad(); } catch (e) {}
     try { await mfLoad(); } catch (e) {}
     try { brokerLoad(); } catch (e) {}
+    try { await wlLoad(); renderWL(); } catch (e) {}
   }, 1200);
   /* 浏览器重启后文件夹权限会被重置。用户随便点一下页面，就趁这个手势恢复权限并补写当天备份 */
   document.addEventListener('click', async () => {
@@ -8817,6 +8879,7 @@ if (typeof window !== 'undefined') {
                      MF, mfLoad, mfLatest,
                      BROKER, brokerLoad, brokerSignal,
                      TECH_GROUPS, refreshTechGroups,
+                     WL, wlLoad, renderWL,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
