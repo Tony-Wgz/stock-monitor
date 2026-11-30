@@ -51,7 +51,7 @@ jobs:
 
       - name: restore history
         run: |
-          mkdir -p scripts/etf_scale scripts/margin scripts/market
+          mkdir -p scripts/etf_scale scripts/margin scripts/market scripts/watchlist scripts/zt_series scripts/moneyflow
           if [ -f data/etf_scale.json ]; then cp data/etf_scale.json scripts/etf_scale/series.json; echo "etf ok"; fi
           if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
           if [ -f data/watchlist.json ]; then cp data/watchlist.json scripts/watchlist/watchlist.json; echo "wl ok"; fi
