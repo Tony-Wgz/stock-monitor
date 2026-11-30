@@ -3414,6 +3414,25 @@ function renderPreMarket(P){
         + '<div class="dim" style="font-size:11.5px;margin-top:3px">' + esc(P.regime.detail) + '</div>'
         + '<div class="dim" style="font-size:11px;margin-top:2px">上证 ' + P.regime.last
         + ' · 18周均线 ' + P.regime.ma90 + ' · 斜率 ' + (P.regime.slope > 0 ? '+' : '') + P.regime.slopePct + '%</div>'
+        + (function(){
+            try {
+              const t = P.regime.trend;
+              if (!t) return '';
+              const mk = function(g){
+                const o = t[g];
+                const c = (o.above === o.total && o.total > 0) ? '#d05050'
+                        : (o.above === 0 ? '#3a9' : '#e0a030');
+                return '<span style="color:' + c + '">' + g + ' ' + o.above + '/' + o.total + '</span>'
+                     + '<span class="dim" style="font-size:10.5px"> ' + o.parts.join(' ') + '</span>';
+              };
+              return '<div style="font-size:11.5px;margin-top:4px;padding-top:4px;border-top:1px solid #22222a">'
+                   + mk('短期') + ' · ' + mk('中期') + ' · ' + mk('长期')
+                   + '</div>'
+                   + '<div class="dim" style="font-size:10.5px;margin-top:2px">'
+                   + '↑=在均线上方 ↓=下方。只描述位置，不给仓位建议——'
+                   + '动态调仓我们验证过不如恒定低仓位（Calmar 0.05 vs 0.11）</div>';
+            } catch (e) { return ''; }
+          })()
         + '</div>'
       : '')
     + '<div class="col-title" style="margin-top:14px"><span>② 隔夜外盘</span></div>' + gHtml
@@ -8315,8 +8334,31 @@ function marketRegime(rows){
   } else {
     k = 'monkey'; text = '猴市（方向与位置矛盾）'; tone = 'amber'; pos = REGIME_CFG.pos.monkey;
   }
+  /* 多周期趋势分级：只描述「现在在哪」，不给仓位建议。
+     ⚠ 为什么不给分级仓位：我们回测过「动态择时不如恒定低仓位」
+        （Calmar 0.05 vs 0.11），凭空加一档「MA60站上就加到50%」会违背自己的结论。 */
+  const trend = (function(){
+    const groups = {'短期': [5,10,20,30], '中期': [60,90], '长期': [120,250]};
+    const out = {};
+    for (const g in groups){
+      const arr = groups[g];
+      let aboveN = 0, valid = 0, parts = [];
+      arr.forEach(function(nn){
+        if (cl.length < nn) return;
+        valid++;
+        const ma = avg(cl.slice(-nn));
+        const okAbove = last >= ma;
+        if (okAbove) aboveN++;
+        parts.push('MA' + nn + (okAbove ? '↑' : '↓') + ((last/ma-1)*100).toFixed(1) + '%');
+      });
+      out[g] = {above: aboveN, total: valid, parts: parts};
+    }
+    return out;
+  })();
+
   return {
     key: k, text: text, tone: tone, position: pos,
+    trend: trend,
     last: +last.toFixed(2), ma90: +ma90.toFixed(2),
     above: above, slope: +slope.toFixed(2),
     slopePct: +(slope / (ma90 || 1) * 100).toFixed(2),
