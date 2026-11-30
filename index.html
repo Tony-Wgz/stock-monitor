@@ -6270,7 +6270,10 @@ async function refreshSectorLive(){
     if (tag) tag.textContent = '（实时 · ' + n + ' 只 · ' + new Date().toTimeString().slice(0, 8) + '）';
     S.sectorLive = true;
   } catch (e) {
-    if (tag) tag.textContent = '（实时失败：' + (e.message || '') + '，仍显示日报）';
+    const why = /没有带行业字段/.test(e.message || '')
+      ? '东财盘中限流，实时快照已降级到腾讯，缺「行业分类」和「主力净额」两个字段'
+      : (e.message || '');
+    if (tag) tag.textContent = '（实时失败：' + why + '，仍显示日报）';
     S.sectorLive = false;
   }
   if (btn){ btn.disabled = false; btn.textContent = '↻ 用实时'; }
@@ -6830,7 +6833,8 @@ function renderMarket(idx, st, sectors, trend, style, margin){
   ).join('') : '<span class="dim">无板块数据</span>';
   const sdTag = $('sectorDateTag');
   if (sdTag && !S.sectorLive) sdTag.textContent = (S.sectorDate && S.sectorDate !== isoToday())
-    ? '（' + S.sectorDate + ' 数据，今日未更新）' : '';
+    ? '（东财日报 ' + S.sectorDate + ' · 日报要收盘后才生成，盘中点「↻ 用实时」可试；'
+      + '东财盘中限流时会失败）' : '';
   $('sectorIn').innerHTML = fmtRow(sectors.slice(0, 8));
   $('sectorOut').innerHTML = fmtRow(sectors.slice(-8).reverse());
 
