@@ -5231,7 +5231,10 @@ async function runNetFlow(){
     if (!S.universeAll) S.universeAll = await dcUniverse(true);
     const all = (S.universeAll || []).filter(c => /^\d{6}$/.test(c));
     setS('样本 ' + all.length + ' 只，批量拉腾讯…');
-    const qmap = await quoteBatch(all);
+    /* ⚠ 必须直接用 quoteBatchTencent，不能用 quoteBatch：
+       quoteBatch 盘中优先走东财，而东财的行情没有 f7(外盘)/f8(内盘) 字段。
+       2026-11-30 盘中踩过：5207 只全部缺失外盘/内盘，整块功能报「数据不可用」。 */
+    const qmap = await quoteBatchTencent(all);
     const rows = [];
     let noField = 0, badUnit = 0;
     qmap.forEach(q => {
