@@ -36,7 +36,8 @@ jobs:
 
   fetch:
     needs: guard
-    if: needs.guard.outputs.need == 'true'
+    # 手动触发（workflow_dispatch）永远执行，不被 guard 拦住
+    if: needs.guard.outputs.need == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
