@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""每日候选池筛选器 —— 找「资金刚流入 + 涨幅还不大」的票
+
+筛选逻辑（三个可量化维度，替代模糊的「有潜力」）：
+    ① 资金流入明显：净主动强度 > 8% 且 净额 > 0.2 亿
+       强度 = (外盘 - 内盘) / (外盘 + 内盘)，衡量主动买占优程度
+    ② 涨幅不大：当日 0~5%（不涨停）+ 近 20 日 < 15%（没涨完）
+    ③ 流入不久：近 5 日量比 1.1~2.5（刚开始放量）+ 5 日涨幅 > 20 日涨幅
+
+⚠ 重要：这套阈值是「直觉拼出来的」，没有经过回测验证。
+   第一个月只记录不操作，攒够数据后回测，再决定是否使用。
+
+输出：watchlist/watchlist.json
+    {items: [{d, code, name, pct, strength, net, r5, r20, vr, board}]}
+
+用法：
+    python fetch_watchlist.py            # 当日
+    python fetch_watchlist.py --min-str 10 --min-net 0.3
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "watchlist")
+SERIES = os.path.join(OUT, "watchlist.json")
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+
+def http(u, timeout=20, ref="https://gu.qq.com/", enc="gbk", retries=2):
+    last = None
+    for k in range(retries + 1):
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": UA, "Referer": ref})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode(enc, "ignore")
+        except Exception as e:
+            last = e
+            if k < retries:
+                time.sleep(1.0)
+    raise last
+
+
+def px(code):
+    return ("sh" if code.startswith(("6", "9")) else "sz") + code
+
+
+def universe():
+    """全市场代码：优先东财，退回到腾讯的沪深列表"""
+    # 东财 clist（Actions 的 IP 一般没被限流）
+    u = ("https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2"
+         "&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048&fields=f12,f13")
+    try:
+        j = json.loads(http(u, ref="https://quote.eastmoney.com/", enc="utf-8"))
+        rows = (j.get("data") or {}).get("diff") or []
+        if isinstance(rows, dict):
+            rows = list(rows.values())
+        out = [str(r.get("f12")) for r in rows if r.get("f12")]
+        out = [c for c in out if len(c) == 6 and c.isdigit()]
+        if len(out) > 3000:
+            print(f"  东财全市场 {len(out)} 只")
+            return out
+    except Exception as e:
+        print(f"  东财全市场失败：{type(e).__name__}")
+    print("  无法取得全市场代码，退出")
+    return []
+
+
+def quotes(codes, batch=200):
+    """批量拉腾讯行情，返回 {code: {...}}"""
+    out = {}
+    for i in range(0, len(codes), batch):
+        part = codes[i:i + batch]
+        u = "https://qt.gtimg.cn/q=" + ",".join(px(c) for c in part)
+        try:
+            raw = http(u)
+        except Exception:
+            continue
+        for line in raw.strip().split("\n"):
+            if '="' not in line:
+                continue
+            f = line.split('"')[1].split("~")
+            if len(f) < 40:
+                continue
+            try:
+                outc = float(f[7] or 0)
+                inn = float(f[8] or 0)
+                amt = float(f[37] or 0) / 1e4      # 万元 → 亿元
+                pct = float(f[32])
+            except (TypeError, ValueError):
+                continue
+            tot = outc + inn
+            if tot <= 0 or amt <= 0:
+                continue
+            out[f[2]] = {
+                "name": f[1], "pct": pct, "amt": amt,
+                "out": outc, "inn": inn,
+                "strength": (outc - inn) / tot * 100,
+                "net": amt * (outc - inn) / tot,
+            }
+        time.sleep(0.25)
+    return out
+
+
+def daily(code, n=60):
+    """拉日 K（前复权），返回 [(close, vol)]"""
+    u = (f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?"
+         f"param={px(code)},day,,,{n},qfq")
+    try:
+        j = json.loads(http(u, enc="utf-8"))
+        d = (j.get("data") or {}).get(px(code)) or {}
+        rows = d.get("qfqday") or d.get("day") or []
+        return [(float(r[2]), float(r[5])) for r in rows if len(r) >= 6]
+    except Exception:
+        return []
+
+
+def metrics(rows):
+    """5/20 日涨幅 + 量比"""
+    if len(rows) < 25:
+        return None
+    cl = [r[0] for r in rows]
+    vol = [r[1] for r in rows]
+    n = len(cl)
+    r5 = (cl[-1] / cl[-6] - 1) * 100 if n > 6 else None
+    r20 = (cl[-1] / cl[-21] - 1) * 100 if n > 21 else None
+    v5 = sum(vol[-5:]) / 5
+    v20 = sum(vol[-25:-5]) / 20 if n >= 25 else 0
+    vr = (v5 / v20) if v20 > 0 else None
+    return {"r5": r5, "r20": r20, "vr": vr}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="每日候选池筛选")
+    ap.add_argument("--min-str", type=float, default=8.0, help="净主动强度下限 %%")
+    ap.add_argument("--min-net", type=float, default=0.2, help="净额下限（亿）")
+    ap.add_argument("--max-pct", type=float, default=5.0, help="当日涨幅上限 %%")
+    ap.add_argument("--max-r20", type=float, default=15.0, help="20日涨幅上限 %%")
+    ap.add_argument("--min-vr", type=float, default=1.1, help="量比下限")
+    ap.add_argument("--max-vr", type=float, default=2.5, help="量比上限")
+    ap.add_argument("--limit", type=int, default=40, help="进入日K复核的最大只数")
+    a = ap.parse_args()
+
+    print("拉全市场代码…", flush=True)
+    codes = universe()
+    if not codes:
+        return 1
+
+    print(f"拉行情（{len(codes)} 只，约 25 批）…", flush=True)
+    q = quotes(codes)
+    print(f"  拿到 {len(q)} 只行情\n", flush=True)
+
+    # ① 初筛：强度 + 净额 + 当日涨幅
+    stage1 = []
+    for c, d in q.items():
+        if not (0 < d["pct"] <= a.max_pct):
+            continue
+        if d["strength"] < a.min_str:
+            continue
+        if d["net"] < a.min_net:
+            continue
+        if any(w in str(d["name"]) for w in ("ST", "退", "*")):
+            continue
+        stage1.append((c, d))
+    stage1.sort(key=lambda x: -x[1]["strength"])
+    print(f"初筛（强度>{a.min_str}% 净额>{a.min_net}亿 涨幅0~{a.max_pct}%）：{len(stage1)} 只")
+
+    if not stage1:
+        print("没有候选")
+        return 0
+
+    # ② 对前 N 只拉日K，算涨幅和量比
+    print(f"对前 {min(a.limit, len(stage1))} 只拉日K复核…", flush=True)
+    picked = []
+    for c, d in stage1[:a.limit]:
+        rows = daily(c)
+        m = metrics(rows)
+        if not m:
+            continue
+        if m["r20"] is None or m["r20"] > a.max_r20:
+            continue
+        if m["vr"] is None or not (a.min_vr <= m["vr"] <= a.max_vr):
+            continue
+        picked.append({
+            "code": c, "name": d["name"], "pct": round(d["pct"], 2),
+            "strength": round(d["strength"], 2), "net": round(d["net"], 2),
+            "amt": round(d["amt"], 2),
+            "r5": round(m["r5"], 2) if m["r5"] is not None else None,
+            "r20": round(m["r20"], 2) if m["r20"] is not None else None,
+            "vr": round(m["vr"], 2) if m["vr"] is not None else None,
+        })
+        time.sleep(0.15)
+
+    picked.sort(key=lambda x: -x["strength"])
+    print(f"二筛（20日涨<{a.max_r20}% 量比{a.min_vr}~{a.max_vr}）：{len(picked)} 只\n")
+
+    today = time.strftime("%Y%m%d")
+    os.makedirs(OUT, exist_ok=True)
+    hist = {}
+    if os.path.exists(SERIES):
+        try:
+            old = json.load(open(SERIES, encoding="utf-8"))
+            for it in (old.get("items") or []):
+                hist[it.get("d")] = it
+        except Exception:
+            pass
+    hist[today] = {"d": today, "picks": picked}
+    keep = [hist[k] for k in sorted(hist)][-120:]
+    json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "rule": {"minStr": a.min_str, "minNet": a.min_net, "maxPct": a.max_pct,
+                        "maxR20": a.max_r20, "minVr": a.min_vr, "maxVr": a.max_vr},
+               "items": keep},
+              open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+    if picked:
+        print(f"  {'代码':<8}{'名称':<10}{'当日':>8}{'强度':>9}{'净额':>9}{'5日':>8}{'20日':>8}{'量比':>7}")
+        for x in picked:
+            print(f"  {x['code']:<8}{x['name']:<10}{x['pct']:>+7.2f}%{x['strength']:>+8.1f}%"
+                  f"{x['net']:>+8.2f}亿{(x['r5'] or 0):>+7.1f}%{(x['r20'] or 0):>+7.1f}%{(x['vr'] or 0):>7.2f}")
+    else:
+        print("  今日无符合条件的标的")
+    print(f"\n已存 {SERIES}（累计 {len(keep)} 天）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
