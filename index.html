@@ -1910,7 +1910,23 @@ function renderHeader(st){
   } else {
     $('dataDate').innerHTML = '数据日 <b>' + dd + '</b>' + (stale ? ' <span class="amber">非当日</span>' : '');
   }
-  $('lastUpdate').textContent = S.lastUpdate ? '最后刷新 ' + hmsOf(S.lastUpdate) : '尚未刷新';
+  /* 行情时间 vs 刷新时间：这两个不是一回事。
+     刷新时间 = 我们几点拉的数据
+     行情时间 = 这批价格是几点几分的（腾讯 f30 时间戳）
+     收盘后价格还会跳几分钟（11-30 实测：15:00 时 3659.51 → 15:13 才定盘 3674.49），
+     所以必须把「行情时间」显出来，用户才知道这是不是定盘后的最终值。 */
+  let qtail = '';
+  try {
+    const one = (S.rows && S.rows[0] && S.rows[0].time) ? String(S.rows[0].time) : '';
+    if (/^\d{14}$/.test(one)){
+      const hh = one.slice(8, 10), mm = one.slice(10, 12), ss = one.slice(12, 14);
+      const hhmm = hh + mm;
+      const closed = hhmm >= '1500';
+      qtail = ' · 行情 ' + hh + ':' + mm + ':' + ss
+            + (closed ? ' <b class="red">已收盘</b>' : '');
+    }
+  } catch (e) {}
+  $('lastUpdate').innerHTML = (S.lastUpdate ? '最后刷新 ' + hmsOf(S.lastUpdate) : '尚未刷新') + qtail;
 }
 function setStatus(){
   const st = marketState();
