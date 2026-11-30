@@ -5098,7 +5098,14 @@ async function refreshMA60(){
     const cl = k.rows.map(r => +r.c).filter(v => v > 0);
     if (cl.length < 60) throw new Error('K线不足60根');
     const ma = cl.slice(-60).reduce((a, x) => a + x, 0) / 60;
-    MA60.state = { val: ma, last: cl[cl.length - 1], at: Date.now(), ok: true };
+    /* 顺便算 MA20：本周要验证的「连续 3 日站稳 MA20」信号需要它，
+       而且「还差多少跌破」比「站上/跌破」本身更有行动价值 */
+    const ma20 = cl.length >= 20 ? cl.slice(-20).reduce((a, x) => a + x, 0) / 20 : null;
+    const lastC = cl[cl.length - 1];
+    MA60.state = { val: ma, ma20: ma20, last: lastC, at: Date.now(), ok: true,
+                   /* 站上 MA20 需要涨多少（%）、跌破 MA20 需要跌多少（%） */
+                   ma20GapPct: ma20 ? (ma20 / lastC - 1) * 100 : null,
+                   ma60GapPct: (ma / lastC - 1) * 100 };
   } catch (e) {
     MA60.state = { ...MA60.state, ok: false, err: e.message };
   }
@@ -5314,7 +5321,8 @@ function renderNetFlow(){
   const verdict = Math.abs(tS) < 0.5 ? '多空均衡' : (tS > 0 ? '买方占优' : '卖方占优');
   sum.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">'
     + kpi('全市场净主动', (tNet >= 0 ? '+' : '') + tNet.toFixed(2) + ' 亿', col(tNet), verdict)
-    + kpi('净主动强度', (tS >= 0 ? '+' : '') + tS.toFixed(2) + '%', col(tS), '净额 ÷ 成交额')
+    + kpi('净主动强度', (tS >= 0 ? '+' : '') + tS.toFixed(2) + '%', col(tS),
+        tS >= -5 ? '距恐慌线 ' + Math.abs(tS + 5).toFixed(2) + 'pp' : '已破恐慌线 −5%')
     + kpi('样本成交额', tAmt.toFixed(0) + ' 亿', '', rows.length + ' 只')
     + agg.map(a => kpi(a.b + '（' + a.n + '只）',
         (a.net >= 0 ? '+' : '') + a.net.toFixed(2) + ' 亿', col(a.net),
@@ -5586,6 +5594,10 @@ function renderZT(){
         const ma = (typeof MA60 !== 'undefined' && MA60.state && MA60.state.val) ? MA60.state : null;
         const idxTxt = ma ? (ma.last >= ma.val ? '60MA上' : '60MA下') : '—';
         const idxOk = ma ? (ma.last >= ma.val) : null;
+        /* 指数格改成「状态 + 还差多少」，把状态翻译成行动线 */
+        const idxGap = ma ? ((ma.last >= ma.val)
+            ? '差' + Math.abs((ma.last / ma.val - 1) * 100).toFixed(1) + '%破'
+            : '差' + Math.abs((ma.val / ma.last - 1) * 100).toFixed(1) + '%上') : '';
         /* 中军：最大板块里流通市值最大的那只（不是中军本身，但可作为资金承接的代理） */
         const byInd2 = {};
         rows.forEach(x => { const k = x.hybk || '其他'; (byInd2[k] = byInd2[k] || []).push(x); });
@@ -5598,7 +5610,8 @@ function renderZT(){
           + '<div class="kpi-k">三锚点</div>'
           + '<div class="kpi-v" style="font-size:13px;color:' + tone + '">'
           + '高标 ' + lbMax + '板<span class="dim" style="font-size:11px">' + esc(String(lbName).slice(0,4)) + '</span>'
-          + ' · <span style="color:' + (idxOk ? '#d05050' : '#3a9') + '">' + idxTxt + '</span>'
+          + ' · <span style="color:' + (idxOk ? '#d05050' : '#3a9') + '">' + idxTxt
+          + '<span class="dim" style="font-size:10.5px">' + idxGap + '</span></span>'
           + ' · 中军<span class="dim" style="font-size:11px">' + midTxt + '</span>'
           + '</div></div>';
       } catch (e) {}
@@ -5648,7 +5661,8 @@ function renderZT(){
       } catch (e) {}
 
       sum.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">'
-        + '<div class="kpi"><div class="kpi-k">涨停</div><div class="kpi-v">' + n + '</div></div>'
+        + '<div class="kpi" title="距三位数还差多少家。11-27 复盘视频的观察变量：「涨停家数能不能维持三位数」"><div class="kpi-k">涨停</div><div class="kpi-v">' + n
+        + '<span class="dim" style="font-size:10.5px"> ' + (n >= 100 ? '过百' : '距百-' + (100 - n)) + '</span></div></div>'
         + '<div class="kpi"><div class="kpi-k">炸板</div><div class="kpi-v" style="color:#e0a030">' + broken + '</div></div>'
         + '<div class="kpi"><div class="kpi-k">封板率</div><div class="kpi-v" style="color:' + (rate >= 70 ? '#3a9' : rate >= 50 ? '#e0a030' : '#d05050') + '">' + rate.toFixed(1) + '%</div></div>'
         + '<div class="kpi"><div class="kpi-k">首板/二板/三板+</div><div class="kpi-v">' + lb1 + ' / ' + lb2 + ' / ' + lb3 + '</div></div>'
