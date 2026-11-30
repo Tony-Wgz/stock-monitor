@@ -240,7 +240,8 @@
   <div style="font-size:12px;color:#9a9a9a;margin:14px 0 2px">涨跌分布（全市场，按涨跌幅分桶）</div>
   <div class="dist" id="distWrap"></div>
   <div class="two-col" style="margin-top:16px">
-    <div><h3>行业资金流 · 净流入前 8 <span id="sectorDateTag" class="dim" style="font-weight:400;font-size:11px"></span></h3><div id="sectorIn"><span class="dim">—</span></div></div>
+    <div><h3>行业资金流 · 净流入前 8 <span id="sectorDateTag" class="dim" style="font-weight:400;font-size:11px"></span>
+      <button id="sectorLiveBtn" onclick="refreshSectorLive()" style="margin-left:6px;font-size:11px;padding:1px 7px">↻ 用实时</button></h3><div id="sectorIn"><span class="dim">—</span></div></div>
     <div><h3>行业资金流 · 净流出前 8</h3><div id="sectorOut"><span class="dim">—</span></div></div>
   </div>
   <div class="two-col" style="margin-top:16px">
@@ -6225,6 +6226,56 @@ function marketVerdict(st){
 const LHB_TYPE_ROWS = new Set(['自然人', '机构投资者', '中小投资者', '深股通投资者',
                                 '沪股通投资者', '其他自然人', '专业机构投资者']);
 
+/* 实时行业资金流：日报（东财 RPT）盘中不更新，用 ulist 全扫的 f62 + f100 现算
+   f62 = 主力净额（超大单+大单），f100 = 东财行业分类
+   ⚠ 和日报口径略有差异（日报是全市场清算后数据，这里是快照），只作为盘中方向参考 */
+async function refreshSectorLive(){
+  const btn = $('sectorLiveBtn'), tag = $('sectorDateTag');
+  if (btn){ btn.disabled = true; btn.textContent = '拉取中…'; }
+  try {
+    const rows = await liveSnapshot(true);
+    if (!rows || rows.length < 1000) throw new Error('样本不足 ' + (rows ? rows.length : 0));
+    const g = {};
+    let n = 0;
+    rows.forEach(x => {
+      const ind = x.indu || (S.induMap && S.induMap[x.code]) || null;
+      if (!ind) return;
+      const net = (x.main != null) ? +x.main : null;
+      if (net == null || !isFinite(net)) return;
+      const o = g[ind] = g[ind] || { name: ind, net: 0, amt: 0, pctSum: 0, cnt: 0 };
+      o.net += net / 1e8;
+      o.amt += (+x.amount || 0) / 1e8;
+      o.pctSum += (+x.pct || 0);
+      o.cnt++;
+      n++;
+    });
+    const list = Object.values(g).map(o => ({
+      name: o.name, net: +o.net.toFixed(2), amt: +o.amt.toFixed(2),
+      pct: o.cnt ? o.pctSum / o.cnt : 0, n: o.cnt
+    })).filter(o => o.n >= 3).sort((a, b) => b.net - a.net);
+    if (!list.length) throw new Error('没有带行业字段的样本');
+
+    const maxAbs = Math.max(1, ...list.map(x => Math.abs(x.net)));
+    const fmtRow2 = arr => arr.map(x =>
+      '<div class="srow2" title="' + esc(x.name) + ' · ' + x.n + ' 只 · 成交 ' + x.amt.toFixed(0) + ' 亿">'
+      + '<span class="nm">' + esc(x.name) + '</span>'
+      + '<span class="barwrap"><i style="width:' + Math.min(100, Math.abs(x.net) / maxAbs * 100) + '%;background:'
+      + (x.net >= 0 ? 'rgba(255,77,77,.75)' : 'rgba(46,204,113,.75)') + '"></i></span>'
+      + '<span class="val ' + (x.net >= 0 ? 'red' : 'green') + '">' + (x.net >= 0 ? '+' : '') + x.net.toFixed(2) + '亿</span>'
+      + '<span class="val dim" style="width:54px">' + (x.pct >= 0 ? '+' : '') + x.pct.toFixed(2) + '%</span></div>'
+    ).join('');
+    const si = $('sectorIn'), so = $('sectorOut');
+    if (si) si.innerHTML = fmtRow2(list.slice(0, 8));
+    if (so) so.innerHTML = fmtRow2(list.slice(-8).reverse());
+    if (tag) tag.textContent = '（实时 · ' + n + ' 只 · ' + new Date().toTimeString().slice(0, 8) + '）';
+    S.sectorLive = true;
+  } catch (e) {
+    if (tag) tag.textContent = '（实时失败：' + (e.message || '') + '，仍显示日报）';
+    S.sectorLive = false;
+  }
+  if (btn){ btn.disabled = false; btn.textContent = '↻ 用实时'; }
+}
+
 async function dcLHBSeatsFull(code, date){
   if (!code || !date) return { buy: [], sell: [], date: date || '' };
   /* 东财 filter 的日期必须用单引号，双引号会返回空（2026-11-24 踩过） */
@@ -6778,7 +6829,7 @@ function renderMarket(idx, st, sectors, trend, style, margin){
     + '<span class="val dim" style="width:54px">' + fmtPct(s.pct) + '</span></div>'
   ).join('') : '<span class="dim">无板块数据</span>';
   const sdTag = $('sectorDateTag');
-  if (sdTag) sdTag.textContent = (S.sectorDate && S.sectorDate !== isoToday())
+  if (sdTag && !S.sectorLive) sdTag.textContent = (S.sectorDate && S.sectorDate !== isoToday())
     ? '（' + S.sectorDate + ' 数据，今日未更新）' : '';
   $('sectorIn').innerHTML = fmtRow(sectors.slice(0, 8));
   $('sectorOut').innerHTML = fmtRow(sectors.slice(-8).reverse());
@@ -8880,6 +8931,7 @@ if (typeof window !== 'undefined') {
                      BROKER, brokerLoad, brokerSignal,
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
+                     refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
                      ETTERM, etfScaleLoad, renderEtfScale, etfScaleImport,
