@@ -1141,7 +1141,10 @@ async function quoteBatch(codes){
    腾讯接口返回 `v_sz002008="..."` 形式的 JS 赋值，用 <script> 标签可跨域读取。
    注意：腾讯没有「主力净额」，这一项只能用日报（dcRank）的值或留空。 */
 function quoteBatchTencent(codes){
-  const prefixOf = c => (/^(6|9)/.test(c) ? 'sh' : /^(4|8)/.test(c) ? 'bj' : 'sz');
+  /* ⚠ 5 开头是沪市 ETF（512480 半导体、563230 卫星、511xxx 国债等），
+     原来的 /^(6|9)/ 会把它们误判成深市，导致拉不到行情。
+     深市 ETF 是 159xxx（1 开头），走 sz 不受影响。 */
+  const prefixOf = c => (/^(5|6|9)/.test(c) ? 'sh' : /^(4|8)/.test(c) ? 'bj' : 'sz');
   const parts = chunk(codes, 200);
   return mapLimit(parts, 6, p => new Promise((resolve, reject) => {
     const s = document.createElement('script');
