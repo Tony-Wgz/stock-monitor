@@ -532,6 +532,16 @@
   <div id="marginKpi" style="margin:10px 0"></div>
   <canvas id="marginCanvas" style="height:240px"></canvas>
   <div id="marginTable" style="margin-top:10px"></div>
+  <!-- ===== 杠杆资金在买什么（同花顺个股融资净买入）===== -->
+  <div class="col-title" style="margin-top:18px"><span>杠杆资金在买什么 <em>个股融资净买入排名</em></span></div>
+  <div class="hint" style="margin-bottom:8px">
+    <b>融资净买入 = 融资买入额 − 融资偿还额</b>。比「余额」多一层信息：余额只告诉你「杠杆总量」，
+    净买入告诉你「杠杆加到了哪只票上」。<br>
+    <span style="color:#7a7a88">数据：同花顺两融数据中心（服务端渲染，直接抓 HTML）。
+    每天收盘后跑一次 <code>backtest/fetch_margin_detail.py</code>。<br>
+    ⚠ 这是「线索」不是「信号」——杠杆资金买的不一定会涨（2026-11-30 它们大量买算力硬件，而当天算力硬件跌 2.1%）。</span>
+  </div>
+  <div id="mddBox" style="margin:10px 0"><span class="dim">加载中…</span></div>
   <div class="hint" style="margin-top:8px;font-size:11.5px;line-height:1.7">
     <b>这个指标通过了四重检验</b>（lab24 / 24b / 24c，1286 个交易日）：<br>
     按占比分 5 组，未来 60 日 Q5 超额 <b>+7.41%</b>（NW t +4.96），Q1 <b>−5.27%</b>（t −4.48），完美单调。<br>
@@ -5067,6 +5077,62 @@ function etfScaleImport(input){
   rd.readAsText(f, 'utf-8');
 }
 
+/* 两融明细：市场汇总 + 个股融资净买入排名
+   ⚠ 定位是「线索」：杠杆资金买的不一定涨（11-30 它们买算力硬件，当天算力跌 2.1%）。
+     要用它选股，得先回测。 */
+const MDD = { data: null, src: null };
+async function mddLoad(){
+  try {
+    const j = await loadRemote('margin_detail');
+    if (j && (j.market || j.stocks)){ MDD.data = j; MDD.src = 'remote'; return true; }
+  } catch (e) {}
+  return false;
+}
+function renderMdd(){
+  const box = $('mddBox');
+  if (!box) return;
+  const d = MDD.data;
+  if (!d){ box.innerHTML = '<span class="dim">没有数据（每天收盘后云端采集）</span>'; return; }
+
+  const m = (d.market || []).slice().sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+  let head = '';
+  if (m.length >= 2){
+    const last = m[m.length-1], prev = m[m.length-2];
+    const net = (last[1] != null && prev[1] != null) ? last[1] - prev[1] : null;
+    const c = net == null ? '#9a9aa4' : (net > 0 ? '#d05050' : '#3a9');
+    head = '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px;font-size:12.5px">'
+      + '<span><b>' + last[0] + '</b></span>'
+      + '<span>融资余额 <b>' + (last[1]||0).toFixed(0) + '</b> 亿</span>'
+      + (net == null ? '' : '<span style="color:' + c + '">净买入 <b>' + (net>0?'+':'') + net.toFixed(1) + '</b> 亿</span>')
+      + '<span class="dim">买入额 ' + (last[2]||0).toFixed(0) + ' 亿</span>'
+      + '</div>';
+  }
+
+  const st = (d.stocks || []).slice(0, 12);
+  const rows = st.map((x, i) => {
+    const net = +x[5];
+    const c = net > 0 ? '#d05050' : '#3a9';
+    return '<tr style="border-bottom:1px solid #22222a">'
+      + '<td style="padding:3px 6px;color:#6a6a74">' + (i+1) + '</td>'
+      + '<td style="padding:3px 6px;font-family:ui-monospace,monospace">' + esc(x[0]) + '</td>'
+      + '<td style="padding:3px 6px">' + esc(x[1]) + '</td>'
+      + '<td style="padding:3px 6px;text-align:right;color:' + c + ';font-weight:600">'
+      + (net>0?'+':'') + net.toFixed(2) + '亿</td>'
+      + '<td style="padding:3px 6px;text-align:right" class="dim">' + (x[2]!=null?x[2].toFixed(0):'—') + '亿</td>'
+      + '</tr>';
+  }).join('');
+
+  box.innerHTML = head
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px">'
+    + '<thead><tr style="color:#8a8a94;border-bottom:1px solid #2a2a32">'
+    + '<th style="text-align:left;padding:2px 6px">#</th>'
+    + '<th style="text-align:left;padding:2px 6px">代码</th>'
+    + '<th style="text-align:left;padding:2px 6px">名称</th>'
+    + '<th style="text-align:right;padding:2px 6px">融资净买入</th>'
+    + '<th style="text-align:right;padding:2px 6px">融资余额</th>'
+    + '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
 function renderEtfScale(){
   const kpi = $('etfScaleKpi'), st = $('etfScaleStatus');
   if (!kpi) return;
@@ -9028,6 +9094,7 @@ function showTab(key){
     setTimeout(() => {
       (async () => {
         try { if (!ETTERM.rows.length) await etfScaleLoad(); renderEtfScale(); } catch (e) {}
+        try { if (!MDD.data) await mddLoad(); renderMdd(); } catch (e) {}
         try { if (!MARGIN.rows.length) await marginLoad(); renderMargin(); } catch (e) {}
         try { if (!MARKET_REMOTE) { await marketLoad(); renderMktRate(); } } catch (e) {}
       })();
@@ -9052,6 +9119,7 @@ function start(){
      三级降级：远程 → localStorage → 内嵌种子，file:// 打开时自动落到种子 */
   setTimeout(async () => {
     try { await etfScaleLoad(); renderEtfScale(); } catch (e) {}
+    try { await mddLoad(); renderMdd(); } catch (e) {}
     try { await marginLoad(); renderMargin(); } catch (e) {}
     /* 大盘速率也拉远程：补上「几天没打开软件」的成交额缺口 */
     try { await marketLoad(); renderMktRate(); } catch (e) {}
@@ -9123,6 +9191,7 @@ if (typeof window !== 'undefined') {
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
                      CAL, calLoad, renderCal, GROUP_SNAP,
+                     MDD, mddLoad, renderMdd,
                      refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
