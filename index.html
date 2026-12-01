@@ -678,6 +678,10 @@
 </div>
 
 <div class="panel" id="panel-diag">
+  <div class="col-title"><span>数据体检 <em>打开就能看出数据齐不齐</em></span>
+    <span class="meta"><button onclick="renderHealth()">↻ 重新检查</button></span></div>
+  <div id="healthBox" style="margin:0 0 14px"><span class="dim">检查中…</span></div>
+
   <div class="col-title"><span>功能可信度 <span class="meta">十轮回测（5606 只 · 1285 个交易日 · 243 个参数口径 · BH-FDR 校正）</span></span></div>
   <div class="tbl-wrap" style="margin-bottom:14px"><table>
     <thead><tr><th class="l">功能</th><th class="l">统计结论</th><th>可信度</th></tr></thead>
@@ -5077,6 +5081,71 @@ function etfScaleImport(input){
   rd.readAsText(f, 'utf-8');
 }
 
+/* 数据体检：一眼看出「哪个数据源是旧的」
+   ⚠ 软件的数据都来自云端 data/*.json，所以「本地最新」= 云端最新。
+     判断「是否过期」用「今天」对比，T+1 类数据（两融/ETF）单独标注。 */
+const DATA_HEALTH = [
+  // [显示名, 取值函数, 是否 T+1]
+  ['大盘速率',   () => (MARKET_REMOTE && MARKET_REMOTE.items) || [], true, 'items'],
+  ['涨停序列',   () => (typeof ZTS !== 'undefined' && ZTS.rows) || [], false, 'rows'],
+  ['主力资金',   () => (typeof MF !== 'undefined' && MF.rows) || [], false, 'rows'],
+  ['两融余额',   () => (typeof MARGIN !== 'undefined' && MARGIN.rows) || [], true, 'rows'],
+  ['两融明细',   () => (MDD && MDD.data && MDD.data.market) || [], true, 'd'],
+  ['ETF 份额',   () => (typeof ETTERM !== 'undefined' && ETTERM.rows) || [], true, 'd'],
+  ['候选池',     () => (typeof WL !== 'undefined' && WL.items) || [], false, 'd'],
+  ['事件日历',   () => (typeof CAL !== 'undefined' && CAL.items) || [], false, 'd'],
+];
+
+function renderHealth(){
+  const box = $('healthBox');
+  if (!box) return;
+  const today = isoToday();
+  const rows = [];
+  let stale = 0;
+  DATA_HEALTH.forEach(function(def){
+    const name = def[0], getter = def[1], isT1 = def[2], key = def[3];
+    let arr = [];
+    try { arr = getter() || []; } catch (e) {}
+    let last = null;
+    if (arr.length){
+      const x = arr[arr.length-1];
+      if (Array.isArray(x)) last = String(x[0]);
+      else if (x && typeof x === 'object') last = String(x[key] || x.d || x.date || '');
+    }
+    // 判断状态
+    let st, color;
+    if (!last){ st = '无数据'; color = '#6a6a74'; }
+    else if (last === today){ st = '当天'; color = '#3a9'; }
+    else {
+      // T+1 类数据晚一天是正常的
+      const d1 = new Date(); d1.setDate(d1.getDate() - 1);
+      const y = d1.getFullYear() + String(d1.getMonth()+1).padStart(2,'0') + String(d1.getDate()).padStart(2,'0');
+      if (isT1 && last === y){ st = 'T+1（正常）'; color = '#e0a030'; }
+      else { st = '滞后'; color = '#d05050'; stale++; }
+    }
+    rows.push('<tr style="border-bottom:1px solid #22222a">'
+      + '<td style="padding:3px 6px">' + name + '</td>'
+      + '<td style="padding:3px 6px;text-align:right">' + arr.length + '</td>'
+      + '<td style="padding:3px 6px;text-align:right;font-family:ui-monospace,monospace">' + (last || '—') + '</td>'
+      + '<td style="padding:3px 6px;text-align:right;color:' + color + '">' + st + '</td>'
+      + '</tr>');
+  });
+  const head = '<div style="margin-bottom:6px;font-size:12.5px">'
+    + (stale === 0
+        ? '<span style="color:#3a9">✅ 全部数据都在有效期内</span>'
+        : '<span style="color:#d05050">⚠ ' + stale + ' 项数据滞后</span>')
+    + '<span class="dim" style="margin-left:10px">今天 ' + today + ' · T+1 数据（两融/ETF）晚一天是正常的</span>'
+    + '</div>';
+  box.innerHTML = head
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px">'
+    + '<thead><tr style="color:#8a8a94;border-bottom:1px solid #2a2a32">'
+    + '<th style="text-align:left;padding:2px 6px">数据源</th>'
+    + '<th style="text-align:right;padding:2px 6px">条数</th>'
+    + '<th style="text-align:right;padding:2px 6px">最新日期</th>'
+    + '<th style="text-align:right;padding:2px 6px">状态</th>'
+    + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+}
+
 /* 两融明细：市场汇总 + 个股融资净买入排名
    ⚠ 定位是「线索」：杠杆资金买的不一定涨（11-30 它们买算力硬件，当天算力跌 2.1%）。
      要用它选股，得先回测。 */
@@ -9085,6 +9154,7 @@ function showTab(key){
   if (key === 'screen') setTimeout(() => { try { renderWL(); } catch (e) {} }, 30);
   if (key === 'funnel') renderFunnel();
   if (key === 'pre'){ try { renderCal(); } catch (e) {} }
+  if (key === 'diag') setTimeout(() => { try { renderHealth(); } catch (e) {} }, 60);
   if (key === 'pre' && !FSTATE.pre) refreshPreMarket();
   if (key === 'cb' && !CB.state.rows.length) runCB();
   if (key === 'rate') {
@@ -9191,7 +9261,7 @@ if (typeof window !== 'undefined') {
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
                      CAL, calLoad, renderCal, GROUP_SNAP,
-                     MDD, mddLoad, renderMdd,
+                     MDD, mddLoad, renderMdd, DATA_HEALTH, renderHealth,
                      refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
                      setL4Mode, applyL4Sort, refreshMA60, renderMA60, MA60,
