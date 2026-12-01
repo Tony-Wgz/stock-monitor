@@ -21,7 +21,11 @@ jobs:
         id: chk
         run: |
           set -e
-          TODAY=$(date -u +%Y%m%d)
+          # ⚠ 必须用北京时间！用 UTC 的话，北京 09:00（UTC 01:00）算出来还是昨天，
+          #    guard 会认为「昨天的数据已更新」而跳过，导致早盘那次补采永远不跑。
+          #    2026-12-01 实测：北京 05:54 / 06:18 两次 schedule 都因为 UTC 日期
+          #    仍是 11-30 而被跳过。
+          TODAY=$(TZ='Asia/Shanghai' date +%Y%m%d)
           # 周末不跑（北京时间周一~周五 = UTC 周一~周五 的 9~14 点，已经是工作日）
           M=$(curl -s --max-time 20 https://tony-wgz.github.io/stock-monitor/data/market.json \
               | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['items'][-1][0] if d.get('items') else '')" || echo "")
