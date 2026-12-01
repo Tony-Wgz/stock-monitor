@@ -5086,7 +5086,7 @@ function etfScaleImport(input){
      判断「是否过期」用「今天」对比，T+1 类数据（两融/ETF）单独标注。 */
 const DATA_HEALTH = [
   // [显示名, 取值函数, 是否 T+1]
-  ['大盘速率',   () => (MARKET_REMOTE && MARKET_REMOTE.items) || [], true, 'items'],
+  ['大盘速率',   () => MARKET_REMOTE || [], true, 'items'],   // MARKET_REMOTE 本身就是数组
   ['涨停序列',   () => (typeof ZTS !== 'undefined' && ZTS.rows) || [], false, 'rows'],
   ['主力资金',   () => (typeof MF !== 'undefined' && MF.rows) || [], false, 'rows'],
   ['两融余额',   () => (typeof MARGIN !== 'undefined' && MARGIN.rows) || [], true, 'rows'],
@@ -5099,7 +5099,8 @@ const DATA_HEALTH = [
 function renderHealth(){
   const box = $('healthBox');
   if (!box) return;
-  const today = isoToday();
+  // ⚠ isoToday() 返回 "2026-12-01"，而数据里是 "20261201"，必须统一格式
+  const today = isoToday().replace(/-/g, '');
   const rows = [];
   let stale = 0;
   DATA_HEALTH.forEach(function(def){
@@ -5116,6 +5117,7 @@ function renderHealth(){
     let st, color;
     if (!last){ st = '无数据'; color = '#6a6a74'; }
     else if (last === today){ st = '当天'; color = '#3a9'; }
+    else if (last > today){ st = '未来（正常）'; color = '#6a6a74'; }   // 事件日历这类前瞻数据
     else {
       // T+1 类数据晚一天是正常的
       const d1 = new Date(); d1.setDate(d1.getDate() - 1);
