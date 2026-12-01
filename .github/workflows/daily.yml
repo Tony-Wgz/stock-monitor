@@ -55,10 +55,11 @@ jobs:
 
       - name: restore history
         run: |
-          mkdir -p scripts/etf_scale scripts/margin scripts/market scripts/watchlist scripts/zt_series scripts/moneyflow scripts/calendar
+          mkdir -p scripts/etf_scale scripts/margin scripts/market scripts/watchlist scripts/zt_series scripts/moneyflow scripts/calendar scripts/margin_detail
           if [ -f data/etf_scale.json ]; then cp data/etf_scale.json scripts/etf_scale/series.json; echo "etf ok"; fi
           if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
           if [ -f data/calendar.json ]; then cp data/calendar.json scripts/calendar/calendar.json; echo "cal ok"; fi
+          if [ -f data/margin_detail.json ]; then cp data/margin_detail.json scripts/margin_detail/margin_detail.json; echo "mdd ok"; fi
           if [ -f data/watchlist.json ]; then cp data/watchlist.json scripts/watchlist/watchlist.json; echo "wl ok"; fi
           if [ -f data/moneyflow.json ]; then mkdir -p scripts/moneyflow && cp data/moneyflow.json scripts/moneyflow/moneyflow.json; echo "mf ok"; fi
           if [ -f data/zt_series.json ]; then python -c "import json;d=json.load(open('data/zt_series.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/zt_series/zt_series.json','w'),ensure_ascii=False)"; echo "zt ok"; fi
@@ -68,6 +69,11 @@ jobs:
         continue-on-error: true
         working-directory: scripts
         run: python fetch_etf_scale.py --backfill 6
+
+      - name: margin detail
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_margin_detail.py
 
       - name: margin
         continue-on-error: true
@@ -109,6 +115,10 @@ jobs:
           if [ -f scripts/margin/margin_series.json ]; then
             cp scripts/margin/margin_series.json data/margin.json
             python -c "import json;d=json.load(open('data/margin.json'));print('margin days:',len(d))"
+          fi
+          if [ -f scripts/margin_detail/margin_detail.json ]; then
+            cp scripts/margin_detail/margin_detail.json data/margin_detail.json
+            python -c "import json;d=json.load(open('data/margin_detail.json'));print('mdd market:',len(d.get('market',[])),'stocks:',len(d.get('stocks',[])))"
           fi
           if [ -f scripts/calendar/calendar.json ]; then
             cp scripts/calendar/calendar.json data/calendar.json
