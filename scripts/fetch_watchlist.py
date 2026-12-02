@@ -32,6 +32,19 @@ SERIES = os.path.join(OUT, "watchlist.json")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
+
+# ---------- 收盘门槛：当天 15:05 前不把盘中结果当最终选股（2026-12-02 事故） ----------
+def _bj_now():
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=8)
+
+
+def _day_final(ds):
+    now = _bj_now()
+    if str(ds) == now.strftime("%Y%m%d") and (now.hour * 60 + now.minute) < 905:
+        return False
+    return True
+
 # 固定跟踪：用户点名要看的标的，每天记录表现，用来验证「推荐到底对不对」。
 # 2026-11-30 加入：商业航天三只 + 卫星 ETF。
 PINNED = {
@@ -274,7 +287,10 @@ def main():
     picked.sort(key=lambda x: -x["strength"])
     print(f"二筛（20日涨<{a.max_r20}% 量比{a.min_vr}~{a.max_vr}）：{len(picked)} 只\n")
 
-    today = time.strftime("%Y%m%d")
+    today = _bj_now().strftime("%Y%m%d")
+    if not _day_final(today):
+        print(f"  今天（{today}）还没收盘（北京 15:05 前），候选池不写入，等收盘后再采")
+        return 0
     os.makedirs(OUT, exist_ok=True)
     hist = {}
     if os.path.exists(SERIES):
