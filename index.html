@@ -2819,20 +2819,52 @@ async function initBackupState(){
 }
 
 /* 组装快照 JSON */
+/* ---- 「数据日」而不是「日历日」 ----
+   2026-12-03 00:09 的事故：凌晨把 12-02 的扫描结果重跑了一遍，
+   37 条记录被记成 12-03，备份也写成 台账_20261203.json ——
+   等于用 12-02 的数据占住了 12-03 的坑位，明天真数据来了会撞车。
+   规则：台账日期、备份文件名、快照 dataDate，一律用「行情数据所属交易日」。 */
+function dataDate8(){
+  const a = String(S.dataDate || '').replace(/-/g, '');
+  if (/^\d{8}$/.test(a)) return a;
+  const arr = MARKET_REMOTE || [];
+  const b = arr.length ? String(arr[arr.length - 1][0]).replace(/-/g, '') : '';
+  if (/^\d{8}$/.test(b)) return b;
+  return isoToday().replace(/-/g, '');
+}
+function dataDateStr(){
+  const d = dataDate8();
+  return d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6);
+}
+/* 台账里不允许有晚于数据日的条目（数据日 = 最近一个已收盘的交易日） */
+function ledgerPurgeFuture(){
+  const o = ledgerLoad();
+  const dd = dataDate8();
+  const keep = (o.entries || []).filter(e => String(e.d || '').replace(/-/g, '') <= dd);
+  const cut = (o.entries || []).length - keep.length;
+  if (cut > 0){
+    o.entries = keep;
+    const rv = o.review || {};
+    Object.keys(rv).forEach(k => { if (String(k).slice(0, 10).replace(/-/g, '') > dd) delete rv[k]; });
+    ledgerSave(o);
+    return cut;
+  }
+  return 0;
+}
+
 function ledgerSnapshotJSON(){
   const o = ledgerLoad();
   return JSON.stringify({
     app: 'dadan-monitor',
     kind: 'ledger-snapshot',
     exportedAt: new Date().toISOString(),
-    dataDate: isoToday(),
+    dataDate: dataDateStr(),
     count: (o.entries || []).length,
     ledger: o
   }, null, 2);
 }
 function backupFileName(){
-  const d = isoToday();                    // YYYY-MM-DD
-  return '台账_' + d.replace(/-/g, '') + '.json';
+  return '台账_' + dataDate8() + '.json';   // 按数据日命名，不按日历日
 }
 
 /* 写入文件夹（已授权时才静默；否则返回 false） */
@@ -2843,6 +2875,18 @@ async function writeBackupFile(){
   try {
     const perm = await dir.queryPermission({ mode: 'readwrite' });
     if (perm !== 'granted') return { ok: false, why: '权限已失效，需要点一次「恢复授权」' };
+    /* 磁盘上「日期晚于数据日」的备份文件是错位的（例如 00:09 写出的 台账_20261203.json
+       里装的是 12-02 的数据），留在那里会在下次 importFromDir 时把脏记录再灌回来 → 删掉 */
+    const dd = dataDate8();
+    const stale = [];
+    try {
+      for await (const [nm, h] of dir.entries()) {
+        if (!h || h.kind !== 'file') continue;
+        const m = /^台账_(\d{8})\.json$/.exec(nm);
+        if (m && m[1] > dd) stale.push(nm);
+      }
+      for (const nm of stale) { try { await dir.removeEntry(nm); } catch (e) {} }
+    } catch (e) {}
     const json = ledgerSnapshotJSON();
     for (const name of [backupFileName(), '台账_最新.json']) {
       const fh = await dir.getFileHandle(name, { create: true });
@@ -2852,7 +2896,7 @@ async function writeBackupFile(){
     }
     FSTATE.backupAt = Date.now();
     FSTATE.backupDir = dir.name;
-    return { ok: true, name: backupFileName(), dirName: dir.name };
+    return { ok: true, name: backupFileName(), dirName: dir.name, stale: stale };
   } catch (e) {
     return { ok: false, why: e.message };
   }
@@ -2869,11 +2913,17 @@ async function autoBackupLedger(){
       if (merged) renderLedgerCard();
     }
   } catch (e) {}
+  /* 合并完再清一次：文件里也可能带着「晚于数据日」的错位记录 */
+  const purged = ledgerPurgeFuture();
+  if (purged) renderLedgerCard();
   const r = await writeBackupFile();
   const el = $('fnBackupNote');
   if (el) el.textContent = r.ok
     ? '已自动备份到「' + (r.dirName || FSTATE.backupDir || '所选文件夹') + '」· ' + r.name
+      + '（数据日 ' + dataDateStr() + '）'
       + (merged ? ' · 从历史文件补回 ' + merged + ' 条' : '')
+      + (purged ? ' · 清掉错位记录 ' + purged + ' 条' : '')
+      + ((r.stale && r.stale.length) ? ' · 删掉错位文件 ' + r.stale.join('、') : '')
       + ' · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false })
     : '自动备份未执行：' + r.why;
   return r;
@@ -8229,7 +8279,7 @@ function ledgerKey(e){ return e.d + '|' + e.code + '|' + e.strat; }
 function ledgerAdd(rows, stratKey, stratLabel){
   if (!rows || !rows.length) return 0;
   const o = ledgerLoad();
-  const d = isoToday();
+  const d = dataDateStr();                  // 数据日（不是日历日）
   const seen = new Set(o.entries.map(ledgerKey));
   let add = 0;
   rows.slice(0, LEDGER_TOP).forEach(r => {
@@ -8360,6 +8410,9 @@ function ledgerStats(o){
 function renderLedgerCard(){
   const el = $('ledgerCard');
   if (!el) return;
+  /* 数据日确定后自愈：台账里不允许有晚于数据日的条目
+     （2026-12-03 00:09 的 37 条错位记录，就是靠这一步自动清掉的） */
+  try { ledgerPurgeFuture(); } catch (e) {}
   const st = ledgerStats();
   if (!st.total){
     el.innerHTML = '<span class="dim">信号台账：还没有记录 —— 跑一次「开始筛选」，前 10 只会自动入账</span>';
