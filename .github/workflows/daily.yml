@@ -148,7 +148,16 @@ jobs:
           git add data/
           if git diff --staged --quiet; then
             echo "no change"
-          else
-            git commit -m "data: auto update $(date -u +%Y-%m-%d)"
-            git push
+            exit 0
           fi
+          git commit -m "data: auto update $(date -u +%Y-%m-%d)"
+          # 2026-12-03 00:26 的事故：采集跑完、数据也采对了，但同一时刻
+          # 有一次 index.html 部署提交，裸 git push 被拒（! [rejected] fetch first）
+          # → 采到的数据一条都没落库。先 rebase 到远端再推，最多 3 次。
+          for i in 1 2 3; do
+            if git pull --rebase --autostash origin main && git push; then
+              echo "push ok（第 $i 次）"; break
+            fi
+            echo "push 第 $i 次失败，5 秒后重试…"
+            sleep 5
+          done
