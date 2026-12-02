@@ -36,6 +36,19 @@ UT = "b2884a393a59ad64002292a3e90d46a5"
 IDX = [("沪", "1.000002"), ("深", "0.399107")]
 
 
+# ---------- 收盘门槛：当天 15:05 前不把盘中快照当最终值（2026-12-02 事故） ----------
+def _bj_now():
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=8)
+
+
+def _day_final(ds):
+    now = _bj_now()
+    if str(ds) == now.strftime("%Y%m%d") and (now.hour * 60 + now.minute) < 905:
+        return False
+    return True
+
+
 def http_json(url, timeout=25, retries=2):
     last = None
     for k in range(retries + 1):
@@ -121,6 +134,9 @@ def main():
     common = sorted(set(data["沪"]) & set(data["深"]))
     n = 0
     for d in common:
+        if not _day_final(d):
+            print(f"  {d} 还没收盘（北京 15:05 前），不写入")
+            continue
         s, z = data["沪"][d], data["深"][d]
         by_date[d] = [
             d,
