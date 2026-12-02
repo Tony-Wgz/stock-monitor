@@ -5733,10 +5733,13 @@ function renderMA60(){
   const above = s.last >= s.val;
   const dev = (s.last / s.val - 1) * 100;
   const col = above ? '#3ecf6a' : '#e05555';
-  /* 仓位建议：站上→高仓位，跌破→低仓位。回测里站上时段贡献了全部收益 */
-  const advice = above
-    ? (dev > 0.5 ? '建议仓位 80% 以上' : '建议仓位 60~80%')
-    : (dev < -0.5 ? '建议仓位 30% 以下' : '建议仓位 30~50%');
+  /* 2026-12-03 改：原来的「80% 以上 / 60~80% / 30~50%」是拍脑袋的三档，
+     已被 lab63（23 年、5,147 只、组合级）推翻——真正的有效规则是**二值开关**：
+       上证站上 60MA → 可持仓；跌破 → 空仓
+     效果：年化 +20.60% → +20.83%（几乎不变），最大回撤 −30.6% → −19.0%（砍 40%）。
+     所以它不是"加速器"，是"减震器"——文案必须这么写，不能让人觉得能多赚。
+     A/B 分类：B 类（长期超额 + 回撤减半），不是高胜率信号（胜率仅 27%）。 */
+  const advice = above ? '可持仓（底仓口径）' : '空仓等待（0~30%）';
   el.innerHTML = '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;'
     + 'padding:7px 12px;border-radius:8px;background:' + (above ? '#14261c' : '#2a1a1c')
     + ';border:1px solid ' + (above ? '#1f4d33' : '#5a2530') + ';margin-top:8px">'
@@ -5744,7 +5747,8 @@ function renderMA60(){
     + '<span class="dim" style="font-size:11.5px">上证 ' + s.last.toFixed(2)
     + ' · MA60 ' + s.val.toFixed(2) + ' · 偏离 ' + (dev >= 0 ? '+' : '') + dev.toFixed(2) + '%</span>'
     + '<b style="color:' + col + ';font-size:12px">' + advice + '</b>'
-    + '<span class="dim" style="font-size:11px">22年回测：站上 51% 时间，年化 +9.20% vs 全程 +2.69%，回撤 -32.6% vs -72.0%</span>'
+    + '<span class="dim" style="font-size:11px">B 类纪律（不是预测）：23年组合回测 年化 +20.6%→+20.8%、回撤 −31%→−19%；'
+    + '26年指数回测 年化 +9.2% vs 持有 +2.7%，但每笔胜率只有 27%——它省的是回撤，不是提高命中率</span>'
     + '</div>';
 }
 
