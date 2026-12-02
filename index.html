@@ -629,6 +629,34 @@
       <th class="l">行业</th><th>涨停</th><th title="30 分钟内跟进数 ÷ (板块涨停数-1)。越高说明这个板块是「带路」而不是「跟风补涨」">带动效率</th><th>最高连板</th><th class="l">代表个股（连板/涨停时间/封单）</th>
     </tr></thead><tbody></tbody></table>
   </div>
+  <div style="margin-top:16px" class="col-title">
+    <span>断板股 <em>昨日涨停 → 今日未涨停（含昨日连板数）</em></span>
+    <span class="meta" id="dbStat"></span></div>
+  <div class="hint" style="margin-bottom:6px;font-size:11.5px">
+    断板 ≠ 崩盘。2026-12-02 实测：8 只 3 板以上断板股，当日全部上涨（+2.87% ~ +5.45%）。
+    <span style="color:#e0a030">但回测（lab47，26,433 次，27 年）：断板后 5 日中位 −3.72%、胜率 37%、超额 −3.64pp</span>
+    —— 所以这里只做<b>风险提示</b>：持仓在里面就要准备走，不是买入信号。
+  </div>
+  <div class="tbl-wrap" style="max-height:40vh">
+    <table id="ztDb"><thead><tr>
+      <th class="l">代码</th><th class="l">名称</th><th class="l">行业</th>
+      <th>昨日连板</th><th>今日涨幅</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div style="margin-top:16px" class="col-title">
+    <span>炸板股 <em>今日涨停过但收盘没封住</em></span>
+    <span class="meta" id="zbStat"></span></div>
+  <div class="hint" style="margin-bottom:6px;font-size:11.5px">
+    炸板次数越多，说明多空反复博弈越激烈。炸 1 次和炸 9 次是两种状态。
+  </div>
+  <div class="tbl-wrap" style="max-height:40vh">
+    <table id="ztZb"><thead><tr>
+      <th class="l">代码</th><th class="l">名称</th><th class="l">行业</th>
+      <th>涨停价</th><th>现价</th><th>涨幅</th><th>炸板次数</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
   <div style="margin-top:14px" class="col-title"><span>涨停明细 <em>按首次涨停时间排序</em></span></div>
   <div class="tbl-wrap" style="max-height:50vh">
     <table id="ztDetail"><thead><tr>
@@ -5807,6 +5835,37 @@ async function runZT(){
 
     ZT.state.rows = zt.pool;
     ZT.state.broken = zb.total || zb.pool.length;
+    ZT.state.zbRows = zb.pool || [];
+
+    /* 断板股：昨日涨停池 ∩ 今日不在涨停池
+       ⚠ 「昨日」要往前推，因为可能撞周末；最多回退 5 天 */
+    setS('算断板…');
+    ZT.state.db = [];
+    ZT.state.dbDate = '';
+    try {
+      const todayCodes = new Set(zt.pool.map(x => x.c));
+      for (let back = 1; back <= 5; back++){
+        const d = new Date(+date.slice(0,4), +date.slice(4,6)-1, +date.slice(6,8));
+        d.setDate(d.getDate() - back);
+        const ds = d.getFullYear() + String(d.getMonth()+1).padStart(2,'0') + String(d.getDate()).padStart(2,'0');
+        const y = await dcZTPool(ds);
+        if (y.pool && y.pool.length){
+          ZT.state.db = y.pool.filter(x => !todayCodes.has(x.c));
+          ZT.state.dbDate = ds;
+          break;
+        }
+      }
+      /* 补今日涨幅：断板股不在涨停池，池里没有他们的实时价 */
+      if (ZT.state.db.length){
+        try {
+          const q = await quoteBatch(ZT.state.db.map(x => x.c));
+          if (q && q.get) ZT.state.db.forEach(x => {
+            const v = q.get(x.c);
+            if (v) { x._todayPct = v.pct; x._todayPrice = v.price; }
+          });
+        } catch (e) {}
+      }
+    } catch (e) { ZT.state.db = []; }
     /* 隔日溢价：需要额外拉昨日涨停池 + 实时行情，失败不影响主流程 */
     ZT.state.premium = null;
     setS('算隔日溢价…');
@@ -5820,6 +5879,66 @@ async function runZT(){
   } finally {
     ZT.state.loading = false;
     if (btn) { btn.disabled = false; btn.textContent = '刷新'; }
+  }
+}
+
+/* 断板股 + 炸板股 渲染（2026-12-02 新增）
+   数据来源：东财 push2ex 涨停池/炸板池，打开软件跑一次 runZT 就有 */
+function renderDbZb(){
+  const dbRows = ZT.state.db || [];
+  const zbRows = ZT.state.zbRows || [];
+
+  const dbBody = document.querySelector('#ztDb tbody');
+  if (dbBody){
+    if (!dbRows.length){
+      dbBody.innerHTML = '<tr><td colspan="5" class="dim" style="padding:8px">没有断板股（或还没刷新）</td></tr>';
+    } else {
+      const sorted = dbRows.slice().sort((a,b) => (b.lbc||1) - (a.lbc||1));
+      dbBody.innerHTML = sorted.map(x => {
+        const pct = (x._todayPct != null) ? x._todayPct : null;
+        const c = pct == null ? '#9a9aa4' : (pct > 0 ? '#d05050' : (pct < 0 ? '#3a9' : '#9a9aa4'));
+        const lb = x.lbc || 1;
+        const lbColor = lb >= 4 ? '#d05050' : (lb >= 3 ? '#e0a030' : '#9a9aa4');
+        return '<tr>'
+          + '<td class="l">' + esc(x.c) + '</td>'
+          + '<td class="l">' + esc(x.n) + '</td>'
+          + '<td class="l dim">' + esc(x.hybk || '') + '</td>'
+          + '<td style="text-align:right;color:' + lbColor + ';font-weight:600">' + lb + ' 板</td>'
+          + '<td style="text-align:right;color:' + c + '">'
+          + (pct == null ? '—' : (pct > 0 ? '+' : '') + pct.toFixed(2) + '%') + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+    const st = $('dbStat');
+    if (st) st.textContent = dbRows.length
+      ? dbRows.length + ' 只 · 昨日 ' + (ZT.state.dbDate || '') + ' 对照'
+      : '';
+  }
+
+  const zbBody = document.querySelector('#ztZb tbody');
+  if (zbBody){
+    if (!zbRows.length){
+      zbBody.innerHTML = '<tr><td colspan="7" class="dim" style="padding:8px">没有炸板股（或还没刷新）</td></tr>';
+    } else {
+      const sorted = zbRows.slice().sort((a,b) => (b.zbc||0) - (a.zbc||0));
+      zbBody.innerHTML = sorted.map(x => {
+        const pct = x.zdp || 0;
+        const c = pct > 0 ? '#d05050' : (pct < 0 ? '#3a9' : '#9a9aa4');
+        const zbc = x.zbc || 0;
+        const zc = zbc >= 3 ? '#d05050' : (zbc >= 2 ? '#e0a030' : '#9a9aa4');
+        return '<tr>'
+          + '<td class="l">' + esc(x.c) + '</td>'
+          + '<td class="l">' + esc(x.n) + '</td>'
+          + '<td class="l dim">' + esc(x.hybk || '') + '</td>'
+          + '<td style="text-align:right" class="dim">' + ((x.ztp||0)/100).toFixed(2) + '</td>'
+          + '<td style="text-align:right">' + ((x.p||0)/100).toFixed(2) + '</td>'
+          + '<td style="text-align:right;color:' + c + '">' + (pct>0?'+':'') + pct.toFixed(2) + '%</td>'
+          + '<td style="text-align:right;color:' + zc + ';font-weight:600">' + zbc + ' 次</td>'
+          + '</tr>';
+      }).join('');
+    }
+    const st = $('zbStat');
+    if (st) st.textContent = zbRows.length ? zbRows.length + ' 只' : '';
   }
 }
 
@@ -6052,6 +6171,9 @@ function renderZT(){
       }).join('');
     }
   }
+
+  /* 渲染断板/炸板两张表 */
+  try { renderDbZb(); } catch (e) {}
 }
 
 /* ================================================================
