@@ -35,6 +35,23 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
 
+# ---------- 收盘门槛：当天 15:05 前，不把盘中快照当最终值 ----------
+# 2026-12-02 事故：调度在北京 14:30 触发，脚本把当日未收盘的
+#   上证收盘 3676.14（实际收盘 3667.76）、成交额 16214.7 亿（实际 18178 亿）
+# 写进了 market.json，收盘后没有再采，错误就永久留下来了。
+# 规则：任何「日期 == 北京今天」的行，必须等 15:05 之后才允许落盘。
+def _bj_now():
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=8)
+
+
+def _day_final(ds):
+    now = _bj_now()
+    if str(ds) == now.strftime("%Y%m%d") and (now.hour * 60 + now.minute) < 905:
+        return False
+    return True
+
+
 def http_get(url, timeout=25, headers=None):
     req = urllib.request.Request(url, headers=dict({"User-Agent": UA}, **(headers or {})))
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -210,6 +227,9 @@ def main():
 
     dates = sorted(set(sh_amt) & set(sz_amt))
     for d in dates[-a.days:]:
+        if not _day_final(d):
+            print(f"  {d} 还没收盘（北京 15:05 前），不写入，等收盘后再采")
+            continue
         amt = sh_amt[d]["amt"] + sz_amt[d]["amt"]
         if amt <= 0 and d in live:
             amt = live[d]["amt"]
