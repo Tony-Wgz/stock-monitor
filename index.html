@@ -327,7 +327,20 @@
 <div class="panel" id="panel-pre">
   <div class="col-title">
     <span>盘前计划 <span class="meta">市道仓位 · 隔夜外盘 · 上次筛选 · 观察清单 · 关键位</span></span>
-    <span class="meta"><button onclick="refreshPreMarket()">↻ 重新生成</button></span>
+    <span class="meta">
+      <button onclick="buildMorningBrief()" title="把昨日A股+隔夜外盘+今日事件拼成一份 Markdown 早报">📋 生成早报</button>
+      <button onclick="refreshPreMarket()">↻ 重新生成</button></span>
+  </div>
+  <div id="briefBox" style="display:none;margin:0 0 10px;padding:10px 12px;background:#141519;border:1px solid #2f4a38;border-radius:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <b style="color:#7ee0b0">早报已生成</b>
+      <span>
+        <button class="mini" onclick="copyBrief()">复制</button>
+        <button class="mini" onclick="downloadBrief()">下载 .md</button>
+        <button class="mini" onclick="document.getElementById('briefBox').style.display='none'">收起</button>
+      </span>
+    </div>
+    <pre id="briefText" style="white-space:pre-wrap;font-size:12px;line-height:1.7;margin:0;max-height:50vh;overflow:auto;font-family:ui-monospace,monospace"></pre>
   </div>
   <div id="calBox" style="margin:0 0 10px;padding:10px 12px;background:#141519;border:1px solid #26262e;border-radius:8px;font-size:12.5px;line-height:1.6">
     <span class="dim">事件日历 · 加载中…</span>
@@ -5384,6 +5397,189 @@ async function refreshMA60(){
   return MA60.state;
 }
 
+/* ================================================================
+   早报生成（2026-12-02 新增）
+   借鉴《股票财经早报自动抓取生成skill》的 8 板块模板，但只做 3 个：
+     ① 昨日 A 股全景  ② 隔夜外盘  ③ 今日事件
+   理由：另外 5 个板块（头条/行业/公司/风口/避雷）是「新闻摘要」，
+         财联社 App 上看得更快，我们做重复劳动没意义。
+   数据全部来自软件里已有的实时数据，不额外请求。
+   ================================================================ */
+const BRIEF = { text: '', at: 0 };
+
+function _fmtPct(v){
+  if (v == null || !isFinite(v)) return '—';
+  return (v > 0 ? '+' : '') + (+v).toFixed(2) + '%';
+}
+function _arrow(v){ return v > 0 ? '🔴' : (v < 0 ? '🟢' : '⚪'); }
+
+async function buildMorningBrief(){
+  const box = $('briefBox'), pre = $('briefText');
+  if (!box || !pre) return;
+  pre.textContent = '生成中…';
+  box.style.display = 'block';
+
+  const L = [];
+  const today = new Date();
+  const wk = '日一二三四五六'[today.getDay()];
+  const ymd = today.getFullYear() + '年' + (today.getMonth()+1) + '月' + today.getDate() + '日';
+  /* 昨日 = 上一个交易日（用数据日期，不是自然日） */
+  const dataDate = (typeof S !== 'undefined' && S.snapDate) ? S.snapDate : isoToday();
+
+  L.push('## 大单监控 · 早报 | ' + ymd + ' 星期' + wk);
+  L.push('');
+  L.push('> 数据基准日：' + dataDate + '（上一交易日收盘）  ');
+  L.push('> 生成时间：' + new Date().toLocaleString('zh-CN', {hour12:false}));
+  L.push('');
+  L.push('---');
+  L.push('');
+
+  /* ---------- ① 昨日 A 股全景 ---------- */
+  L.push('### 一、昨日 A 股全景');
+  L.push('');
+  try {
+    const idx = (typeof S !== 'undefined' && S.idx && S.idx.length) ? S.idx : await indexQuotes();
+    if (idx && idx.length){
+      L.push('| 指数 | 收盘 | 涨跌幅 |');
+      L.push('|---|---|---|');
+      idx.slice(0, 6).forEach(x => {
+        L.push('| ' + x.name + ' | ' + (+x.price).toFixed(2) + ' | '
+          + _arrow(x.pct) + ' ' + _fmtPct(x.pct) + ' |');
+      });
+      L.push('');
+    }
+  } catch (e) {}
+
+  try {
+    const st = (typeof S !== 'undefined' && S.lastSnap) ? marketStats(S.lastSnap) : null;
+    if (st){
+      L.push('- **涨跌家数**：涨 ' + st.up + ' / 跌 ' + st.down + ' / 平 ' + st.flat);
+      L.push('- **涨跌停**：涨停 ' + st.lu + ' / 跌停 ' + st.ld);
+      L.push('- **主力净额**：' + ((st.mainSum||0)/1e8).toFixed(1) + ' 亿');
+      L.push('');
+    }
+  } catch (e) {}
+
+  try {
+    if (ZT.state.rows && ZT.state.rows.length){
+      const rows = ZT.state.rows;
+      const b1 = rows.filter(x => (x.lbc||1) === 1).length;
+      const b2 = rows.filter(x => (x.lbc||1) === 2).length;
+      const b3 = rows.filter(x => (x.lbc||1) >= 3).length;
+      const maxLb = Math.max.apply(null, rows.map(x => x.lbc||1));
+      const broken = ZT.state.broken || 0;
+      const sealRate = (rows.length + broken) > 0 ? (rows.length/(rows.length+broken)*100) : 0;
+      L.push('- **涨停结构**：首板 ' + b1 + ' / 二板 ' + b2 + ' / 三板+ ' + b3 + '（最高 ' + maxLb + ' 板）');
+      L.push('- **封板率**：' + sealRate.toFixed(1) + '%（炸板 ' + broken + ' 家）');
+      /* 板块集中度 */
+      const byInd = {};
+      rows.forEach(x => { const k = x.hybk || '其他'; byInd[k] = (byInd[k]||0)+1; });
+      const top = Object.keys(byInd).sort((a,b) => byInd[b]-byInd[a]).slice(0,3);
+      if (top.length){
+        L.push('- **涨停最集中板块**：' + top.map(k => k + '(' + byInd[k] + ')').join('、'));
+      }
+      L.push('');
+      /* 断板股 */
+      const db = (ZT.state.db || []).slice().sort((a,b) => (b.lbc||1)-(a.lbc||1)).slice(0,5);
+      if (db.length){
+        L.push('**断板股（昨日涨停 → 今日未涨停，前 5）**');
+        L.push('');
+        L.push('| 代码 | 名称 | 昨日连板 |');
+        L.push('|---|---|---|');
+        db.forEach(x => L.push('| ' + x.c + ' | ' + x.n + ' | ' + (x.lbc||1) + ' 板 |'));
+        L.push('');
+      }
+    }
+  } catch (e) {}
+
+  /* 板块涨跌（用已有的 16 组快照） */
+  try {
+    const gs = Object.values(GROUP_SNAP.data || {});
+    if (gs.length){
+      gs.sort((a,b) => b.avg - a.avg);
+      L.push('**16 组板块（昨日涨跌）**');
+      L.push('');
+      L.push('| 板块 | 平均涨跌 | 上涨家数 |');
+      L.push('|---|---|---|');
+      gs.forEach(g => L.push('| ' + g.name + ' | ' + _arrow(g.avg) + ' ' + _fmtPct(g.avg) + ' | ' + g.up + '/' + (g.n||(g.up+g.dn)) + ' |'));
+      L.push('');
+    }
+  } catch (e) {}
+
+  L.push('---');
+  L.push('');
+
+  /* ---------- ② 隔夜外盘 ---------- */
+  L.push('### 二、隔夜外盘');
+  L.push('');
+  try {
+    const q = await quoteGlobal();
+    if (q && q.length){
+      L.push('| 标的 | 现价 | 涨跌幅 |');
+      L.push('|---|---|---|');
+      q.forEach(x => {
+        if (x.price == null) return;
+        L.push('| ' + (x.name||x.code) + ' | ' + (+x.price).toFixed(2) + ' | '
+          + _arrow(x.pct) + ' ' + _fmtPct(x.pct) + ' |');
+      });
+      L.push('');
+    }
+  } catch (e) { L.push('（外盘数据获取失败）'); L.push(''); }
+
+  L.push('---');
+  L.push('');
+
+  /* ---------- ③ 今日事件 ---------- */
+  L.push('### 三、今日及未来事件');
+  L.push('');
+  try {
+    const items = (CAL.items || []).slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    const todayStr = isoToday().replace(/-/g,'');
+    const future = items.filter(x => String(x.date) >= todayStr).slice(0, 10);
+    if (future.length){
+      L.push('| 日期 | 事件 | 影响板块 | 星级 |');
+      L.push('|---|---|---|---|');
+      future.forEach(x => {
+        const d = String(x.date);
+        const dd = d.slice(4,6) + '-' + d.slice(6,8);
+        const sec = (x.sector||[]).filter(Boolean).slice(0,2).join('/') || '—';
+        L.push('| ' + dd + ' | ' + String(x.title||'').slice(0,50) + ' | ' + sec + ' | '
+          + '★'.repeat(Math.min(5, x.level||3)) + ' |');
+      });
+      L.push('');
+    } else {
+      L.push('（今日无提取到事件；事件日历覆盖率约 40%，重要事件请人工核对巨潮/东财日历）');
+      L.push('');
+    }
+  } catch (e) { L.push('（事件日历不可用）'); L.push(''); }
+
+  L.push('---');
+  L.push('');
+  L.push('> **免责声明**：本早报由大单监控基于公开数据自动生成，仅供复盘参考，不构成投资建议。');
+  L.push('> ');
+  L.push('> **数据口径提醒**：「昨日」指上一交易日（' + dataDate + '）收盘数据，不是今天。');
+
+  BRIEF.text = L.join('\n');
+  BRIEF.at = Date.now();
+  pre.textContent = BRIEF.text;
+}
+
+function copyBrief(){
+  if (!BRIEF.text) return;
+  navigator.clipboard.writeText(BRIEF.text)
+    .then(() => alert('已复制到剪贴板（' + BRIEF.text.length + ' 字符）'))
+    .catch(() => alert('复制失败，请手动选中'));
+}
+function downloadBrief(){
+  if (!BRIEF.text) return;
+  const blob = new Blob([BRIEF.text], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '早报_' + isoToday().replace(/-/g,'') + '.md';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
 /* 事件日历：由 scripts/fetch_calendar.py 每天从新闻里提取未来事件
    ⚠ 召回率约 40%（新闻只给 100 字摘要），所以这是「候选」不是「全量」，
      真要用还得人工补巨潮/东财日历。 */
@@ -9405,7 +9601,7 @@ if (typeof window !== 'undefined') {
                      BROKER, brokerLoad, brokerSignal,
                      TECH_GROUPS, refreshTechGroups,
                      WL, wlLoad, renderWL,
-                     CAL, calLoad, renderCal, GROUP_SNAP,
+                     CAL, calLoad, renderCal, GROUP_SNAP, BRIEF, buildMorningBrief, copyBrief, downloadBrief,
                      MDD, mddLoad, renderMdd, DATA_HEALTH, renderHealth,
                      refreshSectorLive,
                      runNetFlow, renderNetFlow, NF, nfBoard,
