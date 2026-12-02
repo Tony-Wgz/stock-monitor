@@ -5425,17 +5425,27 @@ async function buildMorningBrief(){
   const ymd = today.getFullYear() + '年' + (today.getMonth()+1) + '月' + today.getDate() + '日';
   /* 昨日 = 上一个交易日（用数据日期，不是自然日） */
   const dataDate = (typeof S !== 'undefined' && S.snapDate) ? S.snapDate : isoToday();
+  /* ⚠ 措辞必须按「数据日期」动态判断，不能写死「昨日」：
+       09:00 盘前生成 → 数据是上一交易日的 → 叫「昨日」
+       收盘后生成     → 数据就是今天的     → 叫「今日」
+     这个坑来自 skill 里的「命名规范」警告，但那只考虑了盘前场景。 */
+  const _todayStr = isoToday().replace(/-/g, '');
+  const _dstr = String(dataDate).replace(/-/g, '');
+  const dayLabel = (_dstr === _todayStr) ? '今日' : '上一交易日';
+  const dayNote = (_dstr === _todayStr)
+    ? '（今日收盘）'
+    : '（' + dataDate + ' 收盘，非今日）';
 
   L.push('## 大单监控 · 早报 | ' + ymd + ' 星期' + wk);
   L.push('');
-  L.push('> 数据基准日：' + dataDate + '（上一交易日收盘）  ');
+  L.push('> 数据基准日：' + dataDate + dayNote + '  ');
   L.push('> 生成时间：' + new Date().toLocaleString('zh-CN', {hour12:false}));
   L.push('');
   L.push('---');
   L.push('');
 
   /* ---------- ① 昨日 A 股全景 ---------- */
-  L.push('### 一、昨日 A 股全景');
+  L.push('### 一、' + dayLabel + ' A 股全景');
   L.push('');
   try {
     const idx = (typeof S !== 'undefined' && S.idx && S.idx.length) ? S.idx : await indexQuotes();
@@ -5482,9 +5492,9 @@ async function buildMorningBrief(){
       /* 断板股 */
       const db = (ZT.state.db || []).slice().sort((a,b) => (b.lbc||1)-(a.lbc||1)).slice(0,5);
       if (db.length){
-        L.push('**断板股（昨日涨停 → 今日未涨停，前 5）**');
+        L.push('**断板股（' + dayLabel + '前一日涨停 → ' + dayLabel + '未涨停，前 5）**');
         L.push('');
-        L.push('| 代码 | 名称 | 昨日连板 |');
+        L.push('| 代码 | 名称 | 连板 |');
         L.push('|---|---|---|');
         db.forEach(x => L.push('| ' + x.c + ' | ' + x.n + ' | ' + (x.lbc||1) + ' 板 |'));
         L.push('');
@@ -5497,7 +5507,7 @@ async function buildMorningBrief(){
     const gs = Object.values(GROUP_SNAP.data || {});
     if (gs.length){
       gs.sort((a,b) => b.avg - a.avg);
-      L.push('**16 组板块（昨日涨跌）**');
+      L.push('**16 组板块（' + dayLabel + '涨跌）**');
       L.push('');
       L.push('| 板块 | 平均涨跌 | 上涨家数 |');
       L.push('|---|---|---|');
@@ -5557,7 +5567,7 @@ async function buildMorningBrief(){
   L.push('');
   L.push('> **免责声明**：本早报由大单监控基于公开数据自动生成，仅供复盘参考，不构成投资建议。');
   L.push('> ');
-  L.push('> **数据口径提醒**：「昨日」指上一交易日（' + dataDate + '）收盘数据，不是今天。');
+  L.push('> **数据口径提醒**：本报告全部数据来自 ' + dataDate + dayNote + '。');
 
   BRIEF.text = L.join('\n');
   BRIEF.at = Date.now();
