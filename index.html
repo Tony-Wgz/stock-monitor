@@ -9006,7 +9006,15 @@ function renderFunnel(){
   const g = FSTATE.gate;
   if (!FSTATE.at && !FSTATE.running){
     /* 60MA 生命线不依赖漏斗，没跑过也先显示 —— 它是独立的仓位参考 */
+    /* ⚠ 这里曾经有个坑：只要从没成功跑过（FSTATE.at=0），就固定显示「还没跑过」，
+       把 FSTATE.note 里的失败原因吞掉。2026-12-02 的 pageSize 故障就是这样
+       表现为「点了没反应」——其实报了「失败：网络错误」，但没显示出来。 */
+    const failMsg = (FSTATE.note && /失败|错误|跳过/.test(FSTATE.note))
+      ? '<div class="hint" style="color:#d05050;margin-top:6px">⚠ ' + esc(FSTATE.note)
+        + '<br><span style="color:#8a8a94">这通常是数据接口临时故障，过几分钟再点「开始扫描」试试</span></div>'
+      : '';
     el.innerHTML = '<div class="hint">还没跑过。点「开始扫描」按四层漏斗筛一遍（约 1–2 分钟）。</div>'
+      + failMsg
       + '<div id="ma60Box"></div>';
     if (!MA60.state.val && MA60.state.ok !== false){
       refreshMA60().then(() => renderMA60()).catch(() => {});
