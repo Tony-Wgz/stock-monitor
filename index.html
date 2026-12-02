@@ -5360,7 +5360,13 @@ const MA60 = { state: { val: null, last: null, at: 0, ok: null } };
 
 async function refreshMA60(){
   try {
-    const k = await klineTencent('sh000001', 70);
+    /* ⚠ 2026-12-02：原来只走 klineTencent，腾讯 ifzq/web.ifzq 返回 501 时
+       「60MA 生命线」直接显示「取数失败（K线失败）」。
+       改用 kline()：东财 → 腾讯三入口 → 新浪，三级降级。
+       注意 kline() 的 3 个来源 rows 结构都是 {t,o,c,h,l,v,...}，下游只用 .c。 */
+    let k;
+    try { k = await kline('sh000001', 101, 70); }
+    catch (e1) { k = await klineTencent('sh000001', 70); }
     const cl = k.rows.map(r => +r.c).filter(v => v > 0);
     if (cl.length < 60) throw new Error('K线不足60根');
     const ma = cl.slice(-60).reduce((a, x) => a + x, 0) / 60;
