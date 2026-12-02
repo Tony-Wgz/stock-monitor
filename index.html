@@ -1587,6 +1587,12 @@ async function refreshMkt(manual){
       if (S.dataDate){ S.snapshots = []; S.alerted = {}; }
       S.dataDate = dd;
     }
+    /* 数据日一确定，就把台账里「晚于数据日」的错位条目清掉
+       （凌晨重跑扫描把 12-02 记成 12-03 的那 37 条，靠这一步自愈） */
+    if (dd && S._purgeFor !== dd){
+      S._purgeFor = dd;
+      try { if (ledgerPurgeFuture()) renderLedgerCard(); } catch (e) {}
+    }
 
     /* 日报里的主力净额（来自 datacenter，和 push2 是两条路）先存一份：
        东财实时接口挂掉时，至少主力还能显示日报值，且要标注。 */
