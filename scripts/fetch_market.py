@@ -148,9 +148,22 @@ def etf_amount_all(pages=20, size=100):
                f"pn={p}&pz={size}&po=1&np=1&fltt=2&invt=2&fid=f6"
                "&fs=b:MK0021,b:MK0022,b:MK0023,b:MK0024"
                "&fields=f12,f14,f2,f3,f6")
+        # 2026-12-02：一次 502 就让整轮只汇总了 300 只 ETF（2,944 亿），
+        # 占比从 17% 掉到 16.19%，而且不报错。翻页必须带重试。
+        j = None
+        for attempt in range(3):
+            try:
+                raw = http_get(url, headers={"Referer": "https://quote.eastmoney.com/"})
+                j = json.loads(raw)
+                break
+            except Exception as e:
+                if attempt == 2:
+                    print(f"    ETF 第 {p} 页失败（已重试 3 次）: {type(e).__name__}: {str(e)[:50]}")
+                else:
+                    time.sleep(1.2 * (attempt + 1))
+        if j is None:
+            break
         try:
-            raw = http_get(url, headers={"Referer": "https://quote.eastmoney.com/"})
-            j = json.loads(raw)
             diff = (j.get("data") or {}).get("diff") or []
             if isinstance(diff, dict):
                 diff = list(diff.values())
@@ -168,9 +181,9 @@ def etf_amount_all(pages=20, size=100):
             if len(diff) < size:
                 break
         except Exception as e:
-            print(f"    ETF 第 {p} 页失败: {type(e).__name__}: {str(e)[:50]}")
+            print(f"    ETF 第 {p} 页解析失败: {type(e).__name__}: {str(e)[:50]}")
             break
-        time.sleep(0.3)
+        time.sleep(0.4)
     return total / 1e8, seen
 
 
