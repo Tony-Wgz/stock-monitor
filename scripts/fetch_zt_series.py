@@ -32,6 +32,20 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
 
+# ---------- 收盘门槛：当天 15:05 前不把盘中快照当最终值（2026-12-02 事故） ----------
+# 11-30 早盘 80 家 / 收盘 227 家的差异，只靠「今天总是重采」是补不回来的——
+# 如果收盘后没有第二次运行，快照就成了最终值。所以干脆不让它在盘中写。
+def _bj_now():
+    return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
+
+
+def _day_final(ds):
+    now = _bj_now()
+    if str(ds) == now.strftime("%Y%m%d") and (now.hour * 60 + now.minute) < 905:
+        return False
+    return True
+
+
 def http_json(url, timeout=20):
     req = urllib.request.Request(url, headers={
         "User-Agent": UA, "Referer": "https://quote.eastmoney.com/"})
@@ -114,16 +128,19 @@ def main():
     if a.date:
         dates = [a.date]
     else:
-        base = datetime.date.today()
+        base = _bj_now().date()
         dates = [(base - datetime.timedelta(days=i)).strftime("%Y%m%d")
                  for i in range(a.backfill)]
 
     by_date = load_series()
     before = len(by_date)
     got = dup = empty = 0
-    today_str = datetime.date.today().strftime("%Y%m%d")
+    today_str = _bj_now().strftime("%Y%m%d")
 
     for ds in sorted(dates):
+        if not _day_final(ds):
+            print(f"  {ds} 还没收盘（北京 15:05 前），不写快照")
+            continue
         # ⚠ 今天总是重采：盘中采的数据只是快照（11-30 早盘 80 家 vs 收盘 227 家），
         #   不能当成最终值。历史日期已经有了就跳过，省时间。
         if ds in by_date and ds != today_str:
