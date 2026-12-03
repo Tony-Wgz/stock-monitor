@@ -3064,6 +3064,7 @@ async function pickBackupDir(){
   try {
     const dir = await window.showDirectoryPicker({ mode: 'readwrite', id: 'astock-ledger' });
     await idbSet(BACKUP_KEY, dir);
+    try { localStorage.setItem('backup_dir_name', dir.name); } catch (e) {}
     FSTATE.backupDir = dir.name;
     alert('已设置备份文件夹：' + dir.name + '\n以后每天自动写入（浏览器重启后可能需要点一次「恢复授权」）');
     renderFunnel();
@@ -3103,10 +3104,28 @@ async function grantBackupDir(){
 
 /* 打开页面时回显已记住的备份文件夹 */
 async function initBackupState(){
+  /* 2026-12-03：用户反馈「几乎每天都要重设一次」——
+     根因是浏览器把站点数据当缓存清掉，IndexedDB 里存的文件夹授权跟着没了。
+     navigator.storage.persist() 可以让浏览器不主动清理本站存储。 */
+  try {
+    if (navigator.storage && navigator.storage.persist){
+      navigator.storage.persist().then(function(ok){
+        try { localStorage.setItem('backup_persist', ok ? '1' : '0'); } catch (e) {}
+      }).catch(function(){});
+    }
+  } catch (e) {}
   try {
     const dir = await idbGet(BACKUP_KEY);
     const el = $('fnBackupNote');
-    if (!dir) { if (el) el.textContent = '备份文件夹：未设置（点右上「设置备份文件夹」，只需一次）'; return; }
+    if (!dir) {
+      const saved = (function(){ try { return localStorage.getItem('backup_dir_name') || ''; } catch (e) { return ''; } })();
+      if (el) el.innerHTML = saved
+        ? '备份文件夹：<b>' + esc(saved) + '</b> 的授权丢了（浏览器清除了站点数据）'
+          + '<button class="mini" style="margin-left:6px" onclick="pickBackupDir()">重新选一次</button>'
+          + '<div class="hint" style="margin-top:4px">要彻底不再丢：Chrome 设置 → 隐私和安全 → 删除浏览数据时，把本站加入白名单；或者用「立即导出」手动存一份。</div>'
+        : '备份文件夹：未设置（点右上「设置备份文件夹」，只需一次）';
+      return;
+    }
     FSTATE.backupDir = dir.name;
     const perm = await dir.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt');
     if (el) {
