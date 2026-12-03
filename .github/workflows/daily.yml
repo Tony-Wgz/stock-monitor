@@ -55,9 +55,10 @@ jobs:
 
       - name: restore history
         run: |
-          mkdir -p scripts/etf_scale scripts/margin scripts/market scripts/watchlist scripts/zt_series scripts/moneyflow scripts/calendar scripts/margin_detail
+          mkdir -p scripts/etf_scale scripts/margin scripts/market scripts/watchlist scripts/zt_series scripts/moneyflow scripts/calendar scripts/margin_detail scripts/margin_history
           if [ -f data/etf_scale.json ]; then cp data/etf_scale.json scripts/etf_scale/series.json; echo "etf ok"; fi
           if [ -f data/margin.json ]; then cp data/margin.json scripts/margin/margin_series.json; echo "margin ok"; fi
+          if [ -f data/margin_history.json ]; then cp data/margin_history.json scripts/margin_history/margin_history.json; echo "mh ok"; fi
           if [ -f data/calendar.json ]; then cp data/calendar.json scripts/calendar/calendar.json; echo "cal ok"; fi
           if [ -f data/margin_detail.json ]; then cp data/margin_detail.json scripts/margin_detail/margin_detail.json; echo "mdd ok"; fi
           if [ -f data/watchlist.json ]; then cp data/watchlist.json scripts/watchlist/watchlist.json; echo "wl ok"; fi
@@ -79,6 +80,14 @@ jobs:
         continue-on-error: true
         working-directory: scripts
         run: python fetch_margin.py --days 8
+
+      # 2026-12-03：这个脚本一直在仓库里，但从来没接进 workflow →
+      # margin_history.json 从 11-30 就停更了（12-01/12-02 缺）。
+      # 它是「融资净买入」全量历史（2010 至今）的唯一来源，必须每天跑。
+      - name: margin history
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_margin_history.py
 
       - name: market rate
         continue-on-error: true
@@ -135,6 +144,10 @@ jobs:
           if [ -f scripts/zt_series/zt_series.json ]; then
             cp scripts/zt_series/zt_series.json data/zt_series.json
             python -c "import json;d=json.load(open('data/zt_series.json'));print('zt days:',len(d.get('items',[])))"
+          fi
+          if [ -f scripts/margin_history/margin_history.json ]; then
+            cp scripts/margin_history/margin_history.json data/margin_history.json
+            python -c "import json;d=json.load(open('data/margin_history.json'));print('mh days:',len(d.get('items',[])),'last:',d['items'][-1][0] if d.get('items') else '-')"
           fi
           if [ -f scripts/market/market_series.json ]; then
             cp scripts/market/market_series.json data/market.json
