@@ -6053,9 +6053,12 @@ function renderMA60(){
   const el = $('ma60Box');
   if (!el) return;
   if (!s.val){
-    el.innerHTML = '<span class="dim" style="font-size:11.5px">60MA 生命线：'
+    const _m = '<span class="dim" style="font-size:11.5px">60MA 生命线：'
       + (s.ok === false ? '取数失败（' + esc(s.err || '') + '）' : '未加载')
       + '</span>';
+    ['ma60Box', 'ma60BoxTop'].forEach(function(id){
+      const x = $(id); if (x) x.innerHTML = _m;
+    });
     return;
   }
   const above = s.last >= s.val;
