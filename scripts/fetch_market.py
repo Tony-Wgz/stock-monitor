@@ -135,56 +135,92 @@ def tencent_live():
     return out
 
 
-def etf_amount_all(pages=20, size=100):
-    """东财 push2 clist 汇总所有 ETF 成交额 → {日期: 亿}（只有当日）
-       返回 (当日ETF成交额亿, 当日日期估计)"""
-    total = 0.0
-    seen = 0
-    # ⚠ 东财 clist 每页最多返回 100 条。之前设 pz=200，接口只给 100 条，
-    #   代码看到「返回数 < size」就以为是最后一页，结果只汇总了 100 只 ETF，
-    #   占比被算成 19.66%（实际约 32%）。改成 pz=100 才能正确翻页。
+def _http_json(url, headers=None, timeout=25, retries=3):
+    last = None
+    for k in range(retries):
+        try:
+            return json.loads(http_get(url, timeout=timeout, headers=headers))
+        except Exception as e:
+            last = e
+            time.sleep(1.0 * (k + 1))
+    raise last
+
+
+ETF_CODES = os.path.join(OUT, "etf_codes.json")
+
+
+def etf_code_list(size=100, pages=12):
+    """全市场 ETF 清单（secid）；抓不全就退回昨天缓存的清单"""
+    out, ok_pages = [], 0
     for p in range(1, pages + 1):
         url = ("https://push2.eastmoney.com/api/qt/clist/get?"
                f"pn={p}&pz={size}&po=1&np=1&fltt=2&invt=2&fid=f6"
-               "&fs=b:MK0021,b:MK0022,b:MK0023,b:MK0024"
-               "&fields=f12,f14,f2,f3,f6")
-        # 2026-12-02：一次 502 就让整轮只汇总了 300 只 ETF（2,944 亿），
-        # 占比从 17% 掉到 16.19%，而且不报错。翻页必须带重试。
-        j = None
-        for attempt in range(3):
-            try:
-                raw = http_get(url, headers={"Referer": "https://quote.eastmoney.com/"})
-                j = json.loads(raw)
-                break
-            except Exception as e:
-                if attempt == 2:
-                    print(f"    ETF 第 {p} 页失败（已重试 3 次）: {type(e).__name__}: {str(e)[:50]}")
-                else:
-                    time.sleep(1.2 * (attempt + 1))
-        if j is None:
-            break
+               "&fs=b:MK0021,b:MK0022,b:MK0023,b:MK0024&fields=f12,f13")
         try:
-            diff = (j.get("data") or {}).get("diff") or []
-            if isinstance(diff, dict):
-                diff = list(diff.values())
-            if not diff:
-                break
-            for x in diff:
-                v = x.get("f6")
-                if v in (None, "-", ""):
-                    continue
-                try:
-                    total += float(v)          # 元
-                    seen += 1
-                except (TypeError, ValueError):
-                    pass
-            if len(diff) < size:
-                break
+            j = _http_json(url, {"Referer": "https://quote.eastmoney.com/"})
         except Exception as e:
-            print(f"    ETF 第 {p} 页解析失败: {type(e).__name__}: {str(e)[:50]}")
+            print(f"    清单第 {p} 页失败: {type(e).__name__}")
+            continue
+        diff = (j.get("data") or {}).get("diff") or []
+        if isinstance(diff, dict):
+            diff = list(diff.values())
+        if not diff:
             break
-        time.sleep(0.4)
-    return total / 1e8, seen
+        for x in diff:
+            code, mk = str(x.get("f12") or ""), x.get("f13")
+            if len(code) == 6 and mk in (0, 1):
+                out.append(("1." if mk == 1 else "0.") + code)
+        ok_pages += 1
+        if len(diff) < size:
+            break
+        time.sleep(0.3)
+    out = sorted(set(out))
+    if len(out) < 500:
+        try:
+            old = json.load(open(ETF_CODES, encoding="utf-8"))
+            if len(old) > len(out):
+                print(f"    清单只拿到 {len(out)} 只，退回缓存 {len(old)} 只")
+                return old
+        except Exception:
+            pass
+    if len(out) >= 500:
+        try:
+            os.makedirs(OUT, exist_ok=True)
+            json.dump(out, open(ETF_CODES, "w", encoding="utf-8"))
+        except Exception:
+            pass
+    return out
+
+
+def etf_amount_all(batch=60):
+    """汇总 ETF 当日成交额 → (亿元, 有成交只数, 清单只数)
+
+    2026-12-03 改：「翻 10 页 clist」换成「先拿清单、再分批查行情」。
+    一次 502 只毁掉一批（60 只），不会再让整轮作废（之前一页 502 就从 939 只掉到 300 只）。
+    """
+    codes = etf_code_list()
+    if not codes:
+        return 0.0, 0, 0
+    total, cover = 0.0, 0
+    for i in range(0, len(codes), batch):
+        chunk = codes[i:i + batch]
+        url = ("https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2"
+               "&secids=" + ",".join(chunk) + "&fields=f6,f12")
+        try:
+            j = _http_json(url, {"Referer": "https://quote.eastmoney.com/"})
+        except Exception as e:
+            print(f"    行情第 {i // batch + 1} 批失败: {type(e).__name__}")
+            continue
+        for x in ((j.get("data") or {}).get("diff") or []):
+            try:
+                fv = float(x.get("f6"))
+            except (TypeError, ValueError):
+                continue
+            if fv > 0:
+                total += fv
+                cover += 1
+        time.sleep(0.25)
+    return total / 1e8, cover, len(codes)
 
 
 def load_margin():
@@ -224,8 +260,8 @@ def main():
     print(f"  融资余额 {len(margin)} 天")
 
     # ETF 成交额只有当日（东财不提供历史 ETF 汇总）
-    etf_today, etf_cnt = etf_amount_all()
-    print(f"  ETF 当日成交额 {etf_today:,.0f} 亿（汇总 {etf_cnt} 只）")
+    etf_today, etf_cover, etf_listed = etf_amount_all()
+    print(f"  ETF 当日成交额 {etf_today:,.0f} 亿（{etf_cover}/{etf_listed} 只）")
 
     # 合并已有 series（保留历史）
     by_date = {}
@@ -257,8 +293,16 @@ def main():
             prev = [k for k in sorted(by_date) if k < d and len(by_date[k]) >= 5 and by_date[k][4]]
             if prev:
                 etf_pct = by_date[prev[-1]][4]
-        if etf_today > 0 and d == dates[-1] and amt > 0:
-            etf_pct = round(etf_today / amt * 100, 2)
+        # 2026-12-03：最新一天拿不到完整 ETF 汇总就写 None（前端显示 —），
+        # 不再沿用旧值——不然「ETF占比」这一格会静默显示上一轮的数
+        # ⚠ 只有「最后一天 == 北京今天」时，etf_today 才是这一天的数据。
+        #   盘中跑的时候，最后一天是昨天，而 etf_today 是今天的半截数——
+        #   这时候绝不能写进昨天那一格（12-02 的盘中事故就是这么来的）。
+        cover_ok = etf_cover >= 0.85 * max(etf_listed, 1) and etf_today > 0
+        is_last = (d == dates[-1])
+        is_today = (str(d) == _bj_now().strftime("%Y%m%d"))
+        if is_last and is_today:
+            etf_pct = round(etf_today / amt * 100, 2) if (cover_ok and amt > 0) else None
         # 杠杆率 = 融资余额 ÷ 两市成交额
         # ⚠ 融资余额是 T+1 数据（今天的余额明天才公布），
         #   所以当天没有就用「最近一个已公布的」前向填充，否则杠杆率会全空。
@@ -271,7 +315,8 @@ def main():
             if m:
                 lev = round(m / amt * 100, 1)
         by_date[d] = [d, round(amt, 1), round(sh_close, 2), round(sz_close, 2),
-                      etf_pct if etf_pct is not None else 0, lev if lev is not None else 0]
+                      etf_pct, lev if lev is not None else 0,
+                      etf_cover if (is_last and is_today) else None]
 
     items = [by_date[k] for k in sorted(by_date)]
     if not items:
