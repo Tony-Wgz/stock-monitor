@@ -248,6 +248,11 @@
     <span style="color:#e0a030">这是「高赔率、非大概率」：27 年回测 T+20 中位 <b>+2.92%</b>、胜率 57%，
     但 5% 的情况会亏 <b>24% 以上</b>。只做观察，不荐股、不给仓位。</span>
   </div>
+  <div class="col-title" style="margin-top:18px">
+    <span>筛选组合 <em>把条件存下来，每天跑一次，一个月后看结果</em></span>
+    <span class="meta"><button onclick="comboNew()">＋ 新建组合</button></span>
+  </div>
+  <div id="comboBox" class="hint">还没有组合。点「＋ 新建组合」，挑几个条件（低价 / 站上16MA / 超跌 / 大盘弱），存下来就能每天一键跑。</div>
   <div class="two-col" style="margin-top:16px">
     <div><h3>行业资金流 · 净流入前 8 <span id="sectorDateTag" class="dim" style="font-weight:400;font-size:11px"></span>
       <button id="sectorLiveBtn" onclick="refreshSectorLive()" style="margin-left:6px;font-size:11px;padding:1px 7px">↻ 用实时</button></h3><div id="sectorIn"><span class="dim">—</span></div></div>
@@ -1708,6 +1713,159 @@ function osBand(r5){
   if (r5 <= -12) return { t: '深跌', c: '#d05050' };
   if (r5 <= -8) return { t: '超跌', c: '#e0a030' };
   return null;
+}
+
+/* ---------- 筛选组合（2026-12-03） ----------------------------------------
+   为什么要它：单个指标全被证伪（Lab77：MA/MACD/RSI/BOLL/EMA/KDJ/VOL 全等随机），
+   所以组合只放「有信号」的原料：低价 / 16MA / 超跌 / 大盘环境。
+   它的价值不是「组合出圣杯」，而是：把一个想法存下来，每天跑，一个月后回看它到底有没有用。
+   ---------------------------------------------------------------------- */
+const COMBO_KEY = 'combos_v1';
+const COMBO_COND = [
+  ['low',  '低价（价格 ≤ 全市场 40% 分位）'],
+  ['m16',  '站上 16 日均线'],
+  ['os',   '超跌（5 日 ≤ −8% 且收盘 < MA20）'],
+  ['weak', '大盘弱（上证 < MA20）']
+];
+
+function comboLoad(){ try { return JSON.parse(localStorage.getItem(COMBO_KEY) || '[]'); } catch (e) { return []; } }
+function comboSave(a){ try { localStorage.setItem(COMBO_KEY, JSON.stringify(a.slice(0, 6))); } catch (e) {} }
+
+function comboNew(){
+  const box = $('comboBox');
+  if (!box) return;
+  box.innerHTML = '<div style="padding:4px 0">'
+    + '<input id="cbName" placeholder="组合名，比如「低价+超跌」" style="width:200px;padding:3px 6px;'
+    + 'background:#101015;border:1px solid #2a2a32;color:#ddd;border-radius:5px">'
+    + '<div style="margin:6px 0">' + COMBO_COND.map(function(x){
+        return '<label style="margin-right:12px"><input type="checkbox" id="cb_' + x[0] + '"> ' + x[1] + '</label>';
+      }).join('') + '</div>'
+    + '<button onclick="comboCreate()" style="margin-right:8px">保存</button>'
+    + '<button onclick="renderCombos()">取消</button></div>';
+}
+
+function comboCreate(){
+  const name = ($('cbName') && $('cbName').value || '').trim();
+  if (!name) { alert('先起个名字'); return; }
+  const conds = {};
+  COMBO_COND.forEach(function(x){ const el = $('cb_' + x[0]); if (el && el.checked) conds[x[0]] = true; });
+  if (!Object.keys(conds).length) { alert('至少选一个条件'); return; }
+  const list = comboLoad().filter(function(c){ return c.name !== name; });
+  list.push({ name: name, conds: conds, at: Date.now() });
+  comboSave(list);
+  renderCombos();
+}
+
+function comboDelete(i){
+  const list = comboLoad();
+  if (!list[i]) return;
+  if (!confirm('删除组合「' + list[i].name + '」？（台账里已记录的不会删）')) return;
+  list.splice(i, 1); comboSave(list); renderCombos();
+}
+
+function renderCombos(){
+  const box = $('comboBox');
+  if (!box) return;
+  const list = comboLoad();
+  if (!list.length){
+    box.innerHTML = '还没有组合。点「＋ 新建组合」，挑几个条件（低价 / 站上16MA / 超跌 / 大盘弱），存下来就能每天一键跑。';
+    return;
+  }
+  const led = ledgerLoad();
+  const rows = list.map(function(cb, i){
+    const n = (led.entries || []).filter(function(e){ return e.strat === 'combo:' + cb.name; }).length;
+    const conds = COMBO_COND.filter(function(x){ return cb.conds[x[0]]; }).map(function(x){ return x[1].split('（')[0]; });
+    return '<div style="display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid #1d1d24">'
+      + '<b style="min-width:120px">' + esc(cb.name) + '</b>'
+      + '<span class="dim" style="flex:1;font-size:11.5px">' + esc(conds.join(' + ')) + '</span>'
+      + '<span class="dim" style="font-size:11px">台账 ' + n + ' 条</span>'
+      + '<button onclick="runCombo(' + i + ')" style="font-size:11px">运行</button>'
+      + '<button onclick="comboDelete(' + i + ')" style="font-size:11px">删</button></div>';
+  }).join('');
+  box.innerHTML = rows;
+}
+
+async function runCombo(i){
+  const list = comboLoad();
+  const cb = list[i];
+  const box = $('comboBox');
+  if (!cb || !box) return;
+  box.innerHTML = '<span class="dim">运行「' + esc(cb.name) + '」…（{0}）</span>'.replace('{0}', '要拉 K 线，约 10~20 秒');
+  try {
+    let weak = null;
+    try {
+      const ik = await kline('sh000001', 101, 40);
+      const ic = (ik.rows || []).map(r => +r.c).filter(v => v > 0);
+      if (ic.length >= 21){
+        const ma20 = ic.slice(-20).reduce((a, x) => a + x, 0) / 20;
+        weak = ic[ic.length - 1] < ma20;
+      }
+    } catch (e) {}
+
+    if (cb.conds.weak && weak === false){
+      box.innerHTML = '<b>' + esc(cb.name) + '</b>：今天大盘不弱（上证在 MA20 上方），这个组合今天不跑。'
+        + '<div style="margin-top:6px"><button onclick="renderCombos()">返回</button></div>';
+      return;
+    }
+
+    const snap = await marketSnapshot(false);
+    let rows = (snap || []).filter(r => r.price > 0 && r.pct != null);
+    if (cb.conds.low){
+      const ps = rows.map(r => +r.price).sort((a, b) => a - b);
+      const p40 = ps[Math.floor(ps.length * 0.4)];
+      rows = rows.filter(r => +r.price <= p40);
+    }
+    if (cb.conds.os) rows = rows.filter(r => r.pct <= -3);
+    if (cb.conds.m16 || cb.conds.os){
+      rows = rows.slice(0, 120);
+      const keep = [];
+      await mapLimit(rows, 4, async (r) => {
+        try {
+          const k = await kline(r.code, 101, 45);
+          const cl = (k.rows || []).map(x => +x.c).filter(v => v > 0);
+          if (cl.length < 22) return;
+          const close = cl[cl.length - 1];
+          const ma16 = cl.slice(-16).reduce((a, x) => a + x, 0) / 16;
+          const ma20 = cl.slice(-20).reduce((a, x) => a + x, 0) / 20;
+          const r5 = (close / cl[cl.length - 6] - 1) * 100;
+          if (cb.conds.m16 && !(close > ma16)) return;
+          if (cb.conds.os && !(r5 <= -8 && close < ma20)) return;
+          keep.push(r);
+        } catch (e) {}
+      });
+      rows = keep;
+    }
+    rows.sort((a, b) => (+b.pct) - (+a.pct));
+    COMBO_LAST = { name: cb.name, rows: rows };
+    const body = rows.slice(0, 30).map(r =>
+      '<tr><td class="l dim">' + r.code + '</td><td class="l">' + esc(r.name || '') + '</td>'
+      + '<td>' + (+r.price).toFixed(2) + '</td>'
+      + '<td class="' + (r.pct >= 0 ? 'red' : 'green') + '">' + (r.pct >= 0 ? '+' : '') + (+r.pct).toFixed(2) + '%</td></tr>'
+    ).join('');
+    box.innerHTML = '<div style="margin-bottom:6px"><b>' + esc(cb.name) + '</b> · 选出 <b>' + rows.length + '</b> 只'
+      + ' · 大盘' + (weak === null ? '未知' : (weak ? '弱' : '强'))
+      + ' <button onclick="comboToLedger()" style="margin-left:8px">记入台账</button>'
+      + ' <button onclick="renderCombos()">返回</button></div>'
+      + (rows.length
+        ? '<div class="tbl-wrap" style="max-height:280px;overflow:auto"><table><thead><tr>'
+          + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th></tr></thead><tbody>'
+          + body + '</tbody></table></div>'
+        : '<div class="dim">今天没有符合条件的票。</div>')
+      + '<div class="hint" style="margin-top:6px">选出来只是「进池」，不是买点。记入台账后，'
+      + '<b>台账回看</b>会自动算它们之后的 T+1~T+20 表现。</div>';
+  } catch (e) {
+    box.innerHTML = '<span style="color:#d05050">运行失败：' + esc(e.message || e) + '</span>';
+  }
+}
+
+let COMBO_LAST = null;
+function comboToLedger(){
+  if (!COMBO_LAST || !COMBO_LAST.rows.length) return;
+  const n = ledgerAdd(COMBO_LAST.rows, 'combo:' + COMBO_LAST.name, '组合·' + COMBO_LAST.name);
+  renderLedgerCard();
+  renderCombos();
+  toast('组合「' + COMBO_LAST.name + '」已记入台账 ' + n + ' 条');
+  try { autoBackupLedger(); } catch (e) {}
 }
 
 /* 早报用：一句话超跌池摘要（复用 OS 缓存；没缓存就现扫 80 只） */
