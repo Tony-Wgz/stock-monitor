@@ -4393,7 +4393,8 @@ function renderMktRate(){
       sz: (c[3] / p[3] - 1) * 100,
       total: c[1],
       etf: c[4] != null ? +c[4] : null,
-      lev: c[5] != null ? +c[5] : null
+      lev: c[5] != null ? +c[5] : null,
+      cover: c[6] != null ? +c[6] : null          /* 这次汇总了多少只 ETF（2026-12-03 加） */
     });
   }
   renderRateKpi(pts, rows);
@@ -4793,7 +4794,9 @@ function renderRateTable(pts){
     + '<td class="' + col(p.amt) + '">' + sgn(p.amt) + '</td>'
     + '<td class="' + col(p.sh) + '">' + sgn(p.sh) + '</td>'
     + '<td class="' + col(p.sz) + '">' + sgn(p.sz) + '</td>'
-    + '<td>' + (p.etf != null ? p.etf.toFixed(2) + '%' : '—') + '</td>'
+    + '<td>' + (p.etf != null
+        ? p.etf.toFixed(2) + '%' + (p.cover ? '<span class="dim" style="font-size:10px">（' + p.cover + '只）</span>' : '')
+        : '<span class="dim" title="当天 ETF 成交额没抓全，不显示假数">—</span>') + '</td>'
     + '<td>' + (p.lev != null && p.lev > 0 ? p.lev.toFixed(0) + '%' : '—') + '</td>'
     + '<td class="l">' + judge(p) + '</td></tr>'
   ).join('');
