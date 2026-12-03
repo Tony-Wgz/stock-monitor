@@ -1710,6 +1710,51 @@ function osBand(r5){
   return null;
 }
 
+/* 早报用：一句话超跌池摘要（复用 OS 缓存；没缓存就现扫 80 只） */
+async function oversoldBrief(){
+  let env = '大盘状态未知';
+  try {
+    const ik = await kline('sh000001', 101, 40);
+    const ic = (ik.rows || []).map(r => +r.c).filter(v => v > 0);
+    if (ic.length >= 21){
+      const ma20 = ic.slice(-20).reduce((a, x) => a + x, 0) / 20;
+      env = ic[ic.length - 1] >= ma20 ? '上证在 MA20 上方（强）' : '上证在 MA20 下方（弱）';
+    }
+  } catch (e) {}
+
+  let pool = null;
+  if (OS.rows && OS.at && (Date.now() - OS.at) < 30 * 60 * 1000){
+    pool = OS.rows;                     // 30 分钟内扫过就直接用
+  } else {
+    try {
+      const snap = await marketSnapshot(false);
+      const cand = (snap || []).filter(r => r.pct != null && r.pct <= -3)
+                              .sort((a, b) => a.pct - b.pct).slice(0, 80);
+      const out = [];
+      await mapLimit(cand, 4, async (r) => {
+        try {
+          const k = await kline(r.code, 101, 45);
+          const cl = (k.rows || []).map(x => +x.c).filter(v => v > 0);
+          if (cl.length < 25) return;
+          const close = cl[cl.length - 1];
+          const ma20 = cl.slice(-20).reduce((a, x) => a + x, 0) / 20;
+          if (close >= ma20) return;
+          const r5 = (close / cl[cl.length - 6] - 1) * 100;
+          if (r5 > -8) return;
+          out.push({ code: r.code, name: r.name || r.code, r5: r5 });
+        } catch (e) {}
+      });
+      pool = out.sort((a, b) => a.r5 - b.r5);
+      OS.rows = pool; OS.at = Date.now();
+    } catch (e) { pool = null; }
+  }
+  if (!pool) return '- **超跌池**：扫描失败 · ' + env;
+  const deep = pool.filter(x => x.r5 <= -12).length;
+  if (!pool.length) return '- **超跌池**：0 只 · ' + env + ' · 说明市场还没进恐慌区';
+  const top = pool.slice(0, 5).map(x => x.name + '(' + x.r5.toFixed(0) + '%)').join('、');
+  return '- **超跌池**：' + pool.length + ' 只（深跌 ' + deep + ' 只）· ' + env + ' · 前 5：' + top;
+}
+
 async function scanOversold(){
   const box = $('oversoldBox');
   if (!box || OS.busy) return;
@@ -5646,6 +5691,9 @@ async function buildMorningBrief(){
       L.push('');
     }
   } catch (e) {}
+
+  /* 超跌池一句话（Lab75：跌破 MA20 + 5 日跌 8%+，高赔率非大概率） */
+  try { L.push(await oversoldBrief()); L.push(''); } catch (e) {}
 
   try {
     if (ZT.state.rows && ZT.state.rows.length){
