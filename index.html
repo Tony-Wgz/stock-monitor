@@ -9924,7 +9924,11 @@ function showTab(key){
   if (key === 'zt' && !ZT.state.rows.length) runZT();
 }
 function start(){
-  loadCalendar().then(ok => { if (ok) renderHeader(marketState()); });   // 日历到位后刷新状态栏
+  loadCalendar().then(ok => { if (ok) renderHeader(marketState()); });
+  /* 60MA 生命线卡：默认打开就是「大盘温度」，showTab 不会触发，所以启动时主动拉一次 */
+  try {
+    refreshMA60().then(function(){ try { renderMA60(); } catch (e) {} }).catch(function(){});
+  } catch (e) {}   // 日历到位后刷新状态栏
   initNotifyBtn();
   document.addEventListener('click', () => {
     if ('Notification' in window && Notification.permission === 'default') askNotify();
