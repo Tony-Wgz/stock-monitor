@@ -9882,7 +9882,10 @@ function renderFunnel(){
     + '<div class="dim" style="font-size:11.5px;margin-top:6px" id="fnProgress">'
     + (FSTATE.at ? '上次扫描 ' + new Date(FSTATE.at).toLocaleString('zh-CN', { hour12: false }) : '')
     + (FSTATE.note ? ' · ' + esc(FSTATE.note) : '') + '</div>'
-    + recHtml;
+    + recHtml
+    + '<div id="ma60Box"></div>';
+  /* 2026-12-03：扫描后整块重建会把 60MA 卡冲掉，重建完必须补画一次 */
+  try { setTimeout(renderMA60, 0); } catch (e) {}
 }
 
 /* ================================================================
