@@ -5198,34 +5198,48 @@ const DATA_HEALTH = [
   ['事件日历',   () => (typeof CAL !== 'undefined' && CAL.items) || [], false, 'd'],
 ];
 
-function renderHealth(){
+/* 数据体检：用「交易日历」判断滞后，不再用日历日
+   规则：落后 0 天 = 最新；落后 1 天 = T+1（正常）；落后 ≥2 天 = 断更（红）
+   2026-12-03 加：margin_history 断更两天没人发现（脚本在仓库里、workflow 没调用），
+   所以这次把「落后几个交易日」直接写进表里，并允许体检时按需拉 250KB 的历史文件。 */
+async function renderHealth(){
   const box = $('healthBox');
   if (!box) return;
-  // ⚠ isoToday() 返回 "2026-12-01"，而数据里是 "20261201"，必须统一格式
-  const today = isoToday().replace(/-/g, '');
+  /* 交易日历来自大盘速率；没加载过就先拉一次，否则整张表会全显示「无数据」 */
+  if (!MARKET_REMOTE || !MARKET_REMOTE.length){ try { await marketLoad(); } catch (e) {} }
+  let mhRows = [];
+  try {
+    const j = await loadRemote('margin_history');
+    mhRows = (j && j.items) || (Array.isArray(j) ? j : []);
+  } catch (e) {}
+  const cal = (MARKET_REMOTE || []).map(function(r){ return String(r[0]); }).sort();
+  const lastCal = cal.length ? cal[cal.length - 1] : null;
+  const defs = DATA_HEALTH.concat([['两融历史', function(){ return mhRows; }, true, null]]);
   const rows = [];
-  let stale = 0;
-  DATA_HEALTH.forEach(function(def){
-    const name = def[0], getter = def[1], isT1 = def[2], key = def[3];
+  let bad = 0, warn = 0;
+  defs.forEach(function(def){
+    const name = def[0], getter = def[1], key = def[3];
     let arr = [];
     try { arr = getter() || []; } catch (e) {}
     let last = null;
     if (arr.length){
-      const x = arr[arr.length-1];
+      const x = arr[arr.length - 1];
       if (Array.isArray(x)) last = String(x[0]);
       else if (x && typeof x === 'object') last = String(x[key] || x.d || x.date || '');
     }
-    // 判断状态
-    let st, color;
-    if (!last){ st = '无数据'; color = '#6a6a74'; }
-    else if (last === today){ st = '当天'; color = '#3a9'; }
-    else if (last > today){ st = '未来（正常）'; color = '#6a6a74'; }   // 事件日历这类前瞻数据
-    else {
-      // T+1 类数据晚一天是正常的
-      const d1 = new Date(); d1.setDate(d1.getDate() - 1);
-      const y = d1.getFullYear() + String(d1.getMonth()+1).padStart(2,'0') + String(d1.getDate()).padStart(2,'0');
-      if (isT1 && last === y){ st = 'T+1（正常）'; color = '#e0a030'; }
-      else { st = '滞后'; color = '#d05050'; stale++; }
+    let st = '无数据', color = '#6a6a74';
+    if (last && lastCal){
+      if (last > lastCal){ st = '前瞻数据'; color = '#6a6a74'; }
+      else {
+        const i = cal.lastIndexOf(last);
+        if (i < 0){ st = '不在交易日历内'; color = '#6a6a74'; }
+        else {
+          const lag = cal.length - 1 - i;
+          if (lag === 0){ st = '最新'; color = '#3a9'; }
+          else if (lag === 1){ st = 'T+1（正常）'; color = '#e0a030'; warn++; }
+          else { st = '断更 ' + lag + ' 个交易日'; color = '#d05050'; bad++; }
+        }
+      }
     }
     rows.push('<tr style="border-bottom:1px solid #22222a">'
       + '<td style="padding:3px 6px">' + name + '</td>'
@@ -5235,10 +5249,11 @@ function renderHealth(){
       + '</tr>');
   });
   const head = '<div style="margin-bottom:6px;font-size:12.5px">'
-    + (stale === 0
-        ? '<span style="color:#3a9">✅ 全部数据都在有效期内</span>'
-        : '<span style="color:#d05050">⚠ ' + stale + ' 项数据滞后</span>')
-    + '<span class="dim" style="margin-left:10px">今天 ' + today + ' · T+1 数据（两融/ETF）晚一天是正常的</span>'
+    + (bad === 0
+        ? '<span style="color:#3a9">✅ 没有断更（' + warn + ' 项 T+1 正常）</span>'
+        : '<span style="color:#d05050">⚠ ' + bad + ' 项断更</span><span class="dim">（落后 ≥2 个交易日）</span>')
+    + '<span class="dim" style="margin-left:10px">交易日历基准：' + (lastCal || '—')
+    + ' · 两融/ETF 这类 T+1 数据落后 1 天是正常的</span>'
     + '</div>';
   box.innerHTML = head
     + '<table style="width:100%;border-collapse:collapse;font-size:12px">'
