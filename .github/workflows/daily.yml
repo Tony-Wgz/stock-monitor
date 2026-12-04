@@ -104,6 +104,13 @@ jobs:
         working-directory: scripts
         run: python fetch_breadth.py
 
+      # 2026-12-04 新增：产业资本增减持比率（Lab98）
+      # 读 scripts/market/market_series.json（restore 后就有），写 scripts/holdchange/holdchange.json
+      - name: holdchange
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_holdchange.py
+
       - name: calendar
         continue-on-error: true
         working-directory: scripts
@@ -166,6 +173,9 @@ jobs:
           if [ -f scripts/breadth/breadth_state.json.gz ]; then
             cp scripts/breadth/breadth_state.json.gz data/breadth_state.json
             echo "breadth state saved"
+          fi
+          if [ -f scripts/holdchange/holdchange.json ] && [ -f data/market.json ]; then
+            python -c "import json;h=json.load(open('scripts/holdchange/holdchange.json'));m=json.load(open('data/market.json'));m['holdchange']=h;json.dump(m,open('data/market.json','w'),ensure_ascii=False);print('holdchange merged',h)"
           fi
           if [ -f scripts/breadth/breadth_today.json ] && [ -f data/market.json ]; then
             python -c "import json;b=json.load(open('scripts/breadth/breadth_today.json'));m=json.load(open('data/market.json'));m['breadth']=b;json.dump(m,open('data/market.json','w'),ensure_ascii=False);print('breadth merged',b)"
