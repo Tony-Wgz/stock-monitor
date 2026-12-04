@@ -279,9 +279,19 @@ def main():
         if not _day_final(d):
             print(f"  {d} 还没收盘（北京 15:05 前），不写入，等收盘后再采")
             continue
-        amt = sh_amt[d]["amt"] + sz_amt[d]["amt"]
-        if amt <= 0 and d in live:
-            amt = live[d]["amt"]
+        # 2026-12-04 事故：东财深证历史成交额取数失败 → 腾讯兜底只补收盘价（amt=0）
+        # → 沪市有额、深证为 0 → 把「沪市单边」写成「两市」，杠杆率被动翻倍（134.8→235.5）
+        # 规则：任一边成交额是兜底补的 0，就必须整行改用腾讯的两市合计，不许相加
+        sh_zero = sh_amt[d]["amt"] <= 0
+        sz_zero = sz_amt[d]["amt"] <= 0
+        live_amt = (live.get(d) or {}).get("amt") or 0
+        if (sh_zero or sz_zero) and live_amt > 0:
+            amt = live_amt
+            print(f"  {d} 指数成交额缺一边（沪{'缺' if sh_zero else '有'}/深{'缺' if sz_zero else '有'}），改用腾讯两市合计 {amt:,.0f} 亿")
+        else:
+            amt = sh_amt[d]["amt"] + sz_amt[d]["amt"]
+        if amt <= 0 and live_amt > 0:
+            amt = live_amt
         sh_close = sh_amt[d]["close"]
         sz_close = sz_amt[d]["close"]
         # ETF 占比：只有最新一天有数据，历史沿用旧值
@@ -327,7 +337,9 @@ def main():
 
     print(f"\n共 {len(items)} 天：{items[0][0]} ~ {items[-1][0]}")
     for it in items[-3:]:
-        print(f"  {it[0]}  成交额 {it[1]:>9.1f} 亿 · ETF占比 {it[4]:>6.2f}% · 杠杆率 {it[5]:>6.1f}%")
+        _e = f"{it[4]:>5.2f}%" if isinstance(it[4], (int, float)) else "   —  "
+        _l = f"{it[5]:>5.1f}%" if isinstance(it[5], (int, float)) and it[5] else "   —  "
+        print(f"  {it[0]}  成交额 {it[1]:>9.1f} 亿 · ETF占比 {_e} · 杠杆率 {_l}")
     print(f"\n已存 {SERIES}")
     return 0
 
