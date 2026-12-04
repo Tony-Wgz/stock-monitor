@@ -65,6 +65,8 @@ jobs:
           if [ -f data/moneyflow.json ]; then mkdir -p scripts/moneyflow && cp data/moneyflow.json scripts/moneyflow/moneyflow.json; echo "mf ok"; fi
           if [ -f data/zt_series.json ]; then python -c "import json;d=json.load(open('data/zt_series.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/zt_series/zt_series.json','w'),ensure_ascii=False)"; echo "zt ok"; fi
           if [ -f data/market.json ]; then python -c "import json;d=json.load(open('data/market.json'));json.dump({'updatedAt':'restored','items':d.get('items',[])},open('scripts/market/market_series.json','w'),ensure_ascii=False)"; echo "market ok"; fi
+          mkdir -p scripts/breadth
+          if [ -f data/breadth_state.json ]; then cp data/breadth_state.json scripts/breadth/breadth_state.json.gz; echo "breadth state ok"; fi
 
       - name: etf shares
         continue-on-error: true
@@ -93,6 +95,14 @@ jobs:
         continue-on-error: true
         working-directory: scripts
         run: python fetch_market.py --days 6
+
+      # 2026-12-04 新增：市场广度（站上250日线占比 + 60日新高新低）
+      # 为什么不在浏览器里算：5000 只 × 250 根 K 线，页面算不动。
+      # 状态文件存在 data/breadth_state.json（gzip），每天只追加一天。
+      - name: breadth
+        continue-on-error: true
+        working-directory: scripts
+        run: python fetch_breadth.py
 
       - name: calendar
         continue-on-error: true
@@ -152,6 +162,20 @@ jobs:
           if [ -f scripts/market/market_series.json ]; then
             cp scripts/market/market_series.json data/market.json
             python -c "import json;d=json.load(open('data/market.json'));print('market days:',len(d.get('items',[])),'last:',d['items'][-1][0] if d.get('items') else '-')"
+          fi
+          if [ -f scripts/breadth/breadth_state.json.gz ]; then
+            cp scripts/breadth/breadth_state.json.gz data/breadth_state.json
+            echo "breadth state saved"
+          fi
+          if [ -f scripts/breadth/breadth_today.json ] && [ -f data/market.json ]; then
+            python -c "
+import json
+b=json.load(open('scripts/breadth/breadth_today.json'))
+m=json.load(open('data/market.json'))
+m['breadth']=b
+json.dump(m,open('data/market.json','w'),ensure_ascii=False)
+print('breadth merged:',b)
+"
           fi
 
       - name: commit
