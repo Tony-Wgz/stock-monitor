@@ -5920,16 +5920,38 @@ async function refreshMA60(){
        改用 kline()：东财 → 腾讯三入口 → 新浪，三级降级。
        注意 kline() 的 3 个来源 rows 结构都是 {t,o,c,h,l,v,...}，下游只用 .c。 */
     let k;
-    try { k = await kline('sh000001', 101, 70); }
-    catch (e1) { k = await klineTencent('sh000001', 70); }
+    try { k = await kline('sh000001', 101, 200); }
+    catch (e1) { k = await klineTencent('sh000001', 200); }
     const cl = k.rows.map(r => +r.c).filter(v => v > 0);
     if (cl.length < 60) throw new Error('K线不足60根');
+    /* 2026-12-04 新增：市况分层（Lab96 选型）
+       口径：收盘 vs MA120 + MA120 的 20 日斜率，三档
+         牛：收盘 > MA120 且 MA120 向上
+         熊：收盘 < MA120 且 MA120 向下
+         震荡：其余
+       为什么选它：年切换 10.8 次（平均持续 23 天），且超跌策略在
+         熊档 +2.08%、牛档 −0.88%（区分度 +2.95pp，比 MA20/MA60 高一倍）。
+       Lab93/94/95：分层后「超跌/低开抄跌/冰点/退潮」只在弱市有效，
+       「追涨/共振/金叉/八条件」在任何市况下都无效。 */
+    let regime = null;
+    if (cl.length >= 140) {
+      const ma120 = cl.slice(-120).reduce((a, x) => a + x, 0) / 120;
+      const ma120prev = cl.slice(-140, -20).reduce((a, x) => a + x, 0) / 120;
+      const lastcl = cl[cl.length - 1];
+      regime = {
+        ma120: ma120,
+        up: ma120 > ma120prev,
+        gapPct: (lastcl / ma120 - 1) * 100,
+        state: (lastcl > ma120 && ma120 > ma120prev) ? '牛'
+             : (lastcl < ma120 && ma120 < ma120prev) ? '熊' : '震荡'
+      };
+    }
     const ma = cl.slice(-60).reduce((a, x) => a + x, 0) / 60;
     /* 顺便算 MA20：本周要验证的「连续 3 日站稳 MA20」信号需要它，
        而且「还差多少跌破」比「站上/跌破」本身更有行动价值 */
     const ma20 = cl.length >= 20 ? cl.slice(-20).reduce((a, x) => a + x, 0) / 20 : null;
     const lastC = cl[cl.length - 1];
-    MA60.state = { val: ma, ma20: ma20, last: lastC, at: Date.now(), ok: true,
+    MA60.state = { val: ma, ma20: ma20, last: lastC, at: Date.now(), ok: true, regime: regime,
                    /* 站上 MA20 需要涨多少（%）、跌破 MA20 需要跌多少（%） */
                    ma20GapPct: ma20 ? (ma20 / lastC - 1) * 100 : null,
                    ma60GapPct: (ma / lastC - 1) * 100 };
@@ -6241,10 +6263,38 @@ function renderMA60(){
     + '<b style="color:' + col + ';font-size:12px">' + advice + '</b>'
     + '<span class="dim" style="font-size:11px">B 类纪律（不是预测）：23年组合回测 年化 +20.6%→+20.8%、回撤 −31%→−19%；'
     + '26年指数回测 年化 +9.2% vs 持有 +2.7%，但每笔胜率只有 27%——它省的是回撤，不是提高命中率</span>'
-    + '</div>';
+    + '</div>'
+    + regimeHtml(s.regime);
   ['ma60Box', 'ma60BoxTop'].forEach(function(id){
     const x = $(id); if (x) x.innerHTML = _h;
   });
+}
+
+/* 市况分层提示（Lab96 选型：收盘 vs MA120 + MA120 20日斜率）
+   Lab93/94/95 的实测结论：
+     弱市（熊/震荡）→ 超跌、低开抄跌、冰点、退潮 有效
+     牛市          → 只有「低价+16线」占优
+     任何市况       → 追涨/共振/金叉/八条件组合 都无效 */
+function regimeHtml(rg){
+  if (!rg) return '';
+  const ok = rg.state !== '牛';
+  const col = ok ? '#7ee0b0' : '#e0a030';
+  const use = ok
+    ? '超跌买入 熊 +1.94%/震荡 +2.11%（T+20 中位，基准 −0.6%/−0.2%）'
+    : '低价+16线 牛 +0.62%（T+20 中位，基准 −1.02%）';
+  const avoid = ok
+    ? '追涨/共振/金叉/八条件组合 —— 三档市况全部为负'
+    : '超跌在牛市只有 −0.92%，和基准一样，不如不做';
+  return '<div style="margin-top:6px;padding:6px 12px;border-radius:8px;background:#12141a;'
+    + 'border:1px solid #23252e;font-size:11.5px">'
+    + '<b style="color:' + col + '">市况分层：' + rg.state + '</b>'
+    + '<span class="dim">（上证 ' + (rg.gapPct >= 0 ? '+' : '') + rg.gapPct.toFixed(2)
+    + '% vs MA120 ' + rg.ma120.toFixed(0) + '，MA120 ' + (rg.up ? '向上' : '向下') + '）</span>'
+    + '<div style="margin-top:3px">本档适用：<span style="color:#7ee0b0">' + use + '</span></div>'
+    + '<div>不适用：<span style="color:#e08a8a">' + avoid + '</span></div>'
+    + '<div class="dim" style="font-size:10.5px;margin-top:2px">口径：收盘 vs MA120 且 MA120 20日斜率'
+    + '｜年切换 10.8 次、平均持续 23 天（Lab96 比过四种口径）</div>'
+    + '</div>';
 }
 
 /* ================================================================
