@@ -4743,6 +4743,7 @@ async function marketLoad(){
     const items = (j && (j.items || (Array.isArray(j) ? j : null))) || null;
     /* 2026-12-04：广度（站上250日线占比 / 新股新低比）由云端脚本算好，
        页面直接读，不在浏览器里扫 5000 只 */
+    if (j && j.holdchange) S.marketHold = j.holdchange;
     if (j && j.breadth){
       S.marketBreadth = j.breadth;
       /* 广度到位了，把 60MA 卡（含牛熊判定）重画一次 */
@@ -6359,9 +6360,22 @@ function regimeHtml(rg, pa){
               ? '广度数据还没到（云端每天收盘后算一次）；到了会显示牛/熊/震荡'
               : '震荡/结构性行情（A股常态，占 78% 时间）：两套都只轻仓试，别当全面牛熊')
       + '</div>'
+      + (function(){
+          const h = S.marketHold;
+          if (!h || h.bp == null) return '';
+          /* Lab98：熊市里净增持多 → 未来 20 日更好（+0.67pp）；震荡市里反而更差（−2.25pp） */
+          const good = h.bp > 0;
+          let hint = '';
+          if (pa.state === '熊') hint = good ? '（熊市：增持为正，偏正面）' : '（熊市：净减持，偏负面）';
+          else if (pa.state === '震荡') hint = good ? '（震荡：增持多反而偏负面）' : '';
+          return '<div style="margin-top:2px">产业资本：近 20 日净增持 <b style="color:'
+            + (good ? '#7ee0b0' : '#e08a8a') + '">' + (h.net20 >= 0 ? '+' : '') + h.net20.toFixed(1) + ' 亿</b>'
+            + ' <span class="dim">（' + h.bp.toFixed(2) + ' bp，占同期成交额 ' + h.amt20.toFixed(0) + ' 亿）</span>'
+            + '<span class="dim" style="font-size:10.5px">' + hint + '</span></div>';
+        })()
       + '<div class="dim" style="font-size:10.5px;margin-top:2px">'
       + '口径：ADX>25 且 (指数 vs MA250) 与 (广度 35%/25%) 与 (新高低比 1) 同时同向才判牛/熊；'
-      + '广度为云端每日计算（数据日 ' + (pa.date || '—') + '）</div></div>');
+      + '广度与增减持均为云端每日计算（数据日 ' + (pa.date || '—') + '）</div></div>');
   }
   if (!rg) return parts.join('');
   const rgHtml = (function(){
