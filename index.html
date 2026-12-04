@@ -3258,6 +3258,21 @@ async function autoBackupLedger(){
       + ((r.stale && r.stale.length) ? ' · 删掉错位文件 ' + r.stale.join('、') : '')
       + ' · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false })
     : '自动备份未执行：' + r.why;
+  /* 2026-12-04：授权被浏览器清掉时就自动下载一份（不需要任何权限，落到「下载」目录）。
+     一个数据日只下一次，避免反复下载。 */
+  if (!r.ok){
+    try {
+      const d8 = dataDate8();
+      const done = localStorage.getItem('auto_dl_d8');
+      if (done !== d8){
+        exportLedgerFile();
+        localStorage.setItem('auto_dl_d8', d8);
+        const e2 = $('fnBackupNote');
+        if (e2) e2.textContent = '备份文件夹未授权 → 已自动下载一份「' + backupFileName()
+          + '」到下载目录（数据日 ' + dataDateStr() + '）。想写回 D 盘，点「设置备份文件夹」重新授权即可。';
+      }
+    } catch (e) {}
+  }
   return r;
 }
 
