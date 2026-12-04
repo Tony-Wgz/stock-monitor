@@ -169,7 +169,9 @@ jobs:
           fi
           if [ -f scripts/breadth/breadth_today.json ] && [ -f data/market.json ]; then
             python -c "import json;b=json.load(open('scripts/breadth/breadth_today.json'));m=json.load(open('data/market.json'));m['breadth']=b;json.dump(m,open('data/market.json','w'),ensure_ascii=False);print('breadth merged',b)"
-          fi      - name: commit
+          fi
+
+      - name: commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
