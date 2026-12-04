@@ -6283,7 +6283,11 @@ function renderCal(){
 function renderMA60(){
   const s = MA60.state;
   const el = $('ma60Box');
-  if (!el) return;
+  /* 2026-12-04：原来这里写的是 if (!el) return;
+     el 是「选股漏斗」页的容器，大盘温度页没有它 →
+     函数在渲染前就退出了，ma60BoxTop 永远是空的（用户实测：大盘温度看不到这张卡）。
+     改成：两个容器都没有才退出。 */
+  if (!el && !$('ma60BoxTop')) return;
   if (!s.val){
     const _m = '<span class="dim" style="font-size:11.5px">60MA 生命线：'
       + (s.ok === false ? '取数失败（' + esc(s.err || '') + '）' : '未加载')
