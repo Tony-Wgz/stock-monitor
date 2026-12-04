@@ -3066,7 +3066,17 @@ async function pickBackupDir(){
     await idbSet(BACKUP_KEY, dir);
     try { localStorage.setItem('backup_dir_name', dir.name); } catch (e) {}
     FSTATE.backupDir = dir.name;
-    alert('已设置备份文件夹：' + dir.name + '\n以后每天自动写入（浏览器重启后可能需要点一次「恢复授权」）');
+    /* 2026-12-04：授权完立刻写一次。
+       原来的顺序是「先扫描、后授权」，导致当天那份一直没写进 D 盘，
+       用户以为授权失败。 */
+    let wrote = '';
+    try {
+      const r = await autoBackupLedger();
+      wrote = r && r.ok
+        ? '\n\n已立即写入：' + r.name + '（数据日 ' + dataDateStr() + '）'
+        : '\n\n⚠ 首次写入失败：' + ((r && r.why) || '未知原因');
+    } catch (e) { wrote = '\n\n⚠ 首次写入异常：' + e.message; }
+    alert('已设置备份文件夹：' + dir.name + wrote + '\n\n以后每天自动写入（浏览器重启后可能需要点一次「恢复授权」）');
     renderFunnel();
   } catch (e) {
     if (e && e.name !== 'AbortError') alert('设置失败：' + e.message);
