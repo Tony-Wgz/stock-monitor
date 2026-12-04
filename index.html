@@ -4741,6 +4741,9 @@ async function marketLoad(){
   try {
     const j = await loadRemote('market');
     const items = (j && (j.items || (Array.isArray(j) ? j : null))) || null;
+    /* 2026-12-04：广度（站上250日线占比 / 新股新低比）由云端脚本算好，
+       页面直接读，不在浏览器里扫 5000 只 */
+    if (j && j.breadth) S.marketBreadth = j.breadth;
     if (items && items.length){ MARKET_REMOTE = items; return true; }
   } catch (e) {}
   return false;
@@ -5920,8 +5923,8 @@ async function refreshMA60(){
        改用 kline()：东财 → 腾讯三入口 → 新浪，三级降级。
        注意 kline() 的 3 个来源 rows 结构都是 {t,o,c,h,l,v,...}，下游只用 .c。 */
     let k;
-    try { k = await kline('sh000001', 101, 200); }
-    catch (e1) { k = await klineTencent('sh000001', 200); }
+    try { k = await kline('sh000001', 101, 300); }
+    catch (e1) { k = await klineTencent('sh000001', 300); }
     const cl = k.rows.map(r => +r.c).filter(v => v > 0);
     if (cl.length < 60) throw new Error('K线不足60根');
     /* 2026-12-04 新增：市况分层（Lab96 选型）
@@ -5933,6 +5936,52 @@ async function refreshMA60(){
          熊档 +2.08%、牛档 −0.88%（区分度 +2.95pp，比 MA20/MA60 高一倍）。
        Lab93/94/95：分层后「超跌/低开抄跌/冰点/退潮」只在弱市有效，
        「追涨/共振/金叉/八条件」在任何市况下都无效。 */
+    /* 方案A（用户框架）：MA250 + ADX + 广度 + 新高新低比
+       2026-12-04 Lab97 实测：它的「熊」档最纯（超跌 T+20 中位 +3.89%/60%），
+       且能把「低价+16线」分开（牛 +1.80%/57% vs 熊 −1.14%/45%）。 */
+    let planA = null;
+    try {
+      if (k.rows && k.rows.length >= 260) {
+        const rows = k.rows.filter(r => +r.c > 0);
+        const cs = rows.map(r => +r.c), hs = rows.map(r => +r.h), ls = rows.map(r => +r.l);
+        const n = cs.length;
+        const ma250 = cs.slice(-250).reduce((a, x) => a + x, 0) / 250;
+        // Wilder ADX(14)
+        const tr = new Array(n).fill(0), pdm = new Array(n).fill(0), ndm = new Array(n).fill(0);
+        for (let i = 1; i < n; i++) {
+          tr[i] = Math.max(hs[i] - ls[i], Math.abs(hs[i] - cs[i-1]), Math.abs(ls[i] - cs[i-1]));
+          const up = hs[i] - hs[i-1], dn = ls[i-1] - ls[i];
+          pdm[i] = (up > dn && up > 0) ? up : 0;
+          ndm[i] = (dn > up && dn > 0) ? dn : 0;
+        }
+        const w = (arr) => {
+          let p = null, kk = 1 / 14;
+          const o = new Array(arr.length).fill(NaN);
+          for (let i = 0; i < arr.length; i++) {
+            p = (p === null) ? arr[i] : p + kk * (arr[i] - p);
+            o[i] = p;
+          }
+          return o;
+        };
+        const atr = w(tr), sp = w(pdm), sn = w(ndm);
+        const pdi = atr.map((a, i) => a > 0 ? 100 * sp[i] / a : NaN);
+        const ndi = atr.map((a, i) => a > 0 ? 100 * sn[i] / a : NaN);
+        const dx = pdi.map((a, i) => (a + ndi[i]) > 0 ? 100 * Math.abs(a - ndi[i]) / (a + ndi[i]) : NaN);
+        const adx = w(dx.map(v => isNaN(v) ? 0 : v));
+        const A = adx[n-1], lastC2 = cs[n-1];
+        const b = S.marketBreadth || {};
+        const br = (b.breadth250 != null) ? b.breadth250 : null;
+        const ratio = (b.nhnl != null) ? b.nhnl : null;
+        let st = (br == null || ratio == null) ? '待判定' : '震荡';
+        if (A > 25 && br != null && ratio != null) {
+          if (lastC2 > ma250 && br > 35 && ratio > 1) st = '牛';
+          else if (lastC2 < ma250 && br < 25 && ratio < 1) st = '熊';
+        }
+        planA = { adx: A, ma250: ma250, above: lastC2 > ma250, breadth: br, nhnl: ratio,
+                  nh: (b.nh != null ? b.nh : null), nl: (b.nl != null ? b.nl : null),
+                  state: st, date: b.date || null };
+      }
+    } catch (e) {}
     let regime = null;
     if (cl.length >= 140) {
       const ma120 = cl.slice(-120).reduce((a, x) => a + x, 0) / 120;
@@ -5951,7 +6000,7 @@ async function refreshMA60(){
        而且「还差多少跌破」比「站上/跌破」本身更有行动价值 */
     const ma20 = cl.length >= 20 ? cl.slice(-20).reduce((a, x) => a + x, 0) / 20 : null;
     const lastC = cl[cl.length - 1];
-    MA60.state = { val: ma, ma20: ma20, last: lastC, at: Date.now(), ok: true, regime: regime,
+    MA60.state = { val: ma, ma20: ma20, last: lastC, at: Date.now(), ok: true, regime: regime, planA: planA,
                    /* 站上 MA20 需要涨多少（%）、跌破 MA20 需要跌多少（%） */
                    ma20GapPct: ma20 ? (ma20 / lastC - 1) * 100 : null,
                    ma60GapPct: (ma / lastC - 1) * 100 };
@@ -6264,7 +6313,7 @@ function renderMA60(){
     + '<span class="dim" style="font-size:11px">B 类纪律（不是预测）：23年组合回测 年化 +20.6%→+20.8%、回撤 −31%→−19%；'
     + '26年指数回测 年化 +9.2% vs 持有 +2.7%，但每笔胜率只有 27%——它省的是回撤，不是提高命中率</span>'
     + '</div>'
-    + regimeHtml(s.regime);
+    + regimeHtml(s.regime, s.planA);
   ['ma60Box', 'ma60BoxTop'].forEach(function(id){
     const x = $(id); if (x) x.innerHTML = _h;
   });
@@ -6275,8 +6324,36 @@ function renderMA60(){
      弱市（熊/震荡）→ 超跌、低开抄跌、冰点、退潮 有效
      牛市          → 只有「低价+16线」占优
      任何市况       → 追涨/共振/金叉/八条件组合 都无效 */
-function regimeHtml(rg){
-  if (!rg) return '';
+function regimeHtml(rg, pa){
+  const parts = [];
+  /* 主判断：方案A（四因子） */
+  if (pa){
+    const c = pa.state === '熊' ? '#e08a8a' : (pa.state === '牛' ? '#7ee0b0'
+      : (pa.state === '待判定' ? '#8a8a94' : '#e0a030'));
+    const b = pa.breadth, r = pa.nhnl;
+    parts.push('<div style="margin-top:6px;padding:6px 12px;border-radius:8px;background:#12141a;'
+      + 'border:1px solid #23252e;font-size:11.5px">'
+      + '<b style="color:' + c + '">牛熊判定（四因子）：' + pa.state + '</b>'
+      + '<span class="dim">　ADX ' + pa.adx.toFixed(1) + '（>25 才算有趋势）· '
+      + '上证 ' + (pa.above ? '年线上方' : '年线下方') + ' MA250 ' + pa.ma250.toFixed(0) + ' · '
+      + '站上年线个股 ' + (b == null ? '—' : b.toFixed(1) + '%') + ' · '
+      + '新高/新低 ' + (pa.nh == null ? '—' : pa.nh + '/' + pa.nl + (r == null ? '' : '（' + r.toFixed(2) + '）'))
+      + '</span>'
+      + '<div style="margin-top:3px">'
+      + (pa.state === '熊'
+          ? '本档适用：<span style="color:#7ee0b0">超跌买入（T+20 中位 +3.89%、胜率 60%，全档最强）</span>'
+          : pa.state === '牛'
+            ? '本档适用：<span style="color:#7ee0b0">低价+16线（T+20 中位 +1.80%、胜率 57%）</span>'
+            : pa.state === '待判定'
+              ? '广度数据还没到（云端每天收盘后算一次）；到了会显示牛/熊/震荡'
+              : '震荡/结构性行情（A股常态，占 78% 时间）：两套都只轻仓试，别当全面牛熊')
+      + '</div>'
+      + '<div class="dim" style="font-size:10.5px;margin-top:2px">'
+      + '口径：ADX>25 且 (指数 vs MA250) 与 (广度 35%/25%) 与 (新高低比 1) 同时同向才判牛/熊；'
+      + '广度为云端每日计算（数据日 ' + (pa.date || '—') + '）</div></div>');
+  }
+  if (!rg) return parts.join('');
+  const rgHtml = (function(){
   const ok = rg.state !== '牛';
   const col = ok ? '#7ee0b0' : '#e0a030';
   const use = ok
@@ -6295,6 +6372,9 @@ function regimeHtml(rg){
     + '<div class="dim" style="font-size:10.5px;margin-top:2px">口径：收盘 vs MA120 且 MA120 20日斜率'
     + '｜年切换 10.8 次、平均持续 23 天（Lab96 比过四种口径）</div>'
     + '</div>';
+  })();
+  parts.push(rgHtml);
+  return parts.join('');
 }
 
 /* ================================================================
