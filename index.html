@@ -4743,7 +4743,11 @@ async function marketLoad(){
     const items = (j && (j.items || (Array.isArray(j) ? j : null))) || null;
     /* 2026-12-04：广度（站上250日线占比 / 新股新低比）由云端脚本算好，
        页面直接读，不在浏览器里扫 5000 只 */
-    if (j && j.breadth) S.marketBreadth = j.breadth;
+    if (j && j.breadth){
+      S.marketBreadth = j.breadth;
+      /* 广度到位了，把 60MA 卡（含牛熊判定）重画一次 */
+      try { if (MA60.state && MA60.state.val) setTimeout(renderMA60, 0); } catch (e) {}
+    }
     if (items && items.length){ MARKET_REMOTE = items; return true; }
   } catch (e) {}
   return false;
@@ -5917,6 +5921,9 @@ function drawEtfScaleChart(pts){
 const MA60 = { state: { val: null, last: null, at: 0, ok: null } };
 
 async function refreshMA60(){
+  /* 2026-12-04：广度在 market.json 里，启动时 refreshMA60 可能先于 marketLoad 跑，
+     导致「牛熊判定」显示"待判定"。这里先确保拿到广度。 */
+  if (!S.marketBreadth) { try { await marketLoad(); } catch (e) {} }
   try {
     /* ⚠ 2026-12-02：原来只走 klineTencent，腾讯 ifzq/web.ifzq 返回 501 时
        「60MA 生命线」直接显示「取数失败（K线失败）」。
