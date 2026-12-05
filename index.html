@@ -245,9 +245,12 @@
     <span class="meta"><button onclick="scanOversold()">扫描超跌池</button></span>
   </div>
   <div id="oversoldBox" class="hint">
-    点「扫描超跌池」：先按当日跌幅初筛，再拉 K 线算 5 日跌幅和 MA20。<br>
-    <span style="color:#e0a030">这是「高赔率、非大概率」：27 年回测 T+20 中位 <b>+2.92%</b>、胜率 57%，
-    但 5% 的情况会亏 <b>24% 以上</b>。只做观察，不荐股、不给仓位。</span>
+    点「扫描超跌池」：先按当日跌幅初筛，再拉 K 线算 5 日跌幅、MA20、RSI6。<br>
+    <span style="color:#e0a030">条件（2026-12-05 加强）：再拉 K 线同时满足
+    <b>跌破 MA20 + 5 日跌 ≥8%</b> 与 <b>RSI6 &lt;18 且距 MA20 ≤−6%</b>。<br>
+    实测（26 年、按市况分层）：两者同时满足时 T+20 中位 熊 <b>+3.71%</b>/胜率 <b>61%</b>、
+    震荡 <b>+4.42%</b>/胜率 <b>64%</b>（比单用任一条高 1~2pp）。<br>
+    但 5% 的情况会亏 <b>24% 以上</b>——高赔率、非大概率。只做观察，不荐股、不给仓位。</span>
   </div>
   <div class="col-title" style="margin-top:16px">
     <span>回踩年线 <em>60 日新高后回踩不破 MA250 · 震荡/牛 适用</em></span>
@@ -2190,8 +2193,22 @@ async function scanOversold(){
         if (close >= ma20) return;
         const r5 = (close / cl[cl.length - 6] - 1) * 100;
         if (r5 > -8) return;
+        /* 2026-12-05 加强：Lab103 实测「5日跌8%+破MA20」与「RSI6<18 且距MA20−6%」同时满足时，
+           T+20 中位 熊 +3.71%/61%、震荡 +4.42%/64%（单独用分别是 +2.09%/+2.65%）。
+           两个条件测的是同一件事（超卖深度），是"加深极端"，不是"确认"。 */
+        let rsi6 = 50;
+        try {
+          let au = 0, ad = 0;
+          for (let k = Math.max(1, cl.length - 14); k < cl.length; k++) {
+            const d = cl[k] - cl[k - 1];
+            au += d > 0 ? d : 0; ad += d < 0 ? -d : 0;
+          }
+          if (au + ad > 0) rsi6 = 100 * au / (au + ad);
+        } catch (e) {}
+        const dist20 = (close / ma20 - 1) * 100;
+        if (!(rsi6 < 18 && dist20 < -6)) return;
         out.push({ code: r.code, name: r.name || r.code, price: r.price,
-                   pct: r.pct, r5: r5, dev: (close / ma20 - 1) * 100 });
+                   pct: r.pct, r5: r5, dev: dist20, rsi6: rsi6 });
       } catch (e) {}
     });
     out.sort((a, b) => a.r5 - b.r5);
