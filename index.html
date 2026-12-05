@@ -1775,9 +1775,12 @@ async function scanPullback(){
     await mapLimit(cand, 6, async (r) => {
       done++; tick();
       try {
-        const k = await kline(r.code, 101, 300);
+        /* 2026-12-05 边界 bug：窗口起点原来是 i0 = n-61，
+           而 MA250 要第 249 根才算得出来 → 前 10 天恒为 NaN → 全部判"跌破"。
+           现在拉 400 根、要求 ≥310，且 i0 取 max(249, n-61)。 */
+        const k = await kline(r.code, 101, 400);
         const rows = (k.rows || []).filter(x => +x.c > 0);
-        if (rows.length < 270) { fun.bars++; return; }
+        if (rows.length < 310) { fun.bars++; return; }
         const c = rows.map(x => +x.c), o = rows.map(x => +x.o), v = rows.map(x => +x.v);
         const n = c.length;
         const ma250 = i => {
@@ -1785,7 +1788,7 @@ async function scanPullback(){
           let s = 0; for (let j = i - 249; j <= i; j++) s += c[j];
           return s / 250;
         };
-        const i0 = Math.max(0, n - 61);
+        const i0 = Math.max(249, n - 61);
         const seg = c.slice(i0, n);
         let hiRel = 0;
         for (let j = 1; j < seg.length; j++) if (seg[j] > seg[hiRel]) hiRel = j;
