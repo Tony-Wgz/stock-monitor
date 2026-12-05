@@ -1763,7 +1763,8 @@ async function scanPullback(){
     /* 2026-12-05 修正：原来只扫「跌幅最大的 140 只」，但回踩年线的票当天未必下跌
        （12-04 实测 14 只里有一半是涨的），所以改成全市场扫。
        代价是慢：约 5000 只 × 拉 300 根 K 线，4 并发约 2~4 分钟。 */
-    const cand = (snap || []).filter(r => r.code && r.pct != null);
+    const cand = (snap || []).filter(r => r.code && r.pct != null
+                     && !/ST/i.test(r.name || ''));   // 排除 ST（5% 涨跌停、退市风险）
     const out = [];
     const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, pass: 0 };
     let done = 0;
@@ -2272,7 +2273,9 @@ function renderOversold(mktWeak, mktDev){
     + '<th>5日</th><th>距MA20</th><th>档位</th></tr></thead><tbody>' + body + '</tbody></table></div>'
     + '<div class="hint" style="margin-top:6px">条件（2026-12-05 加强）：跌破 MA20 + 5 日跌 ≥8% '
     + '<b>且</b> RSI6 &lt;18 且距 MA20 ≤−6%。实测 T+20 中位：熊 +3.71%/胜率 61%、震荡 +4.42%/64%；'
-    + '但 5% 的情况亏 24% 以上。<b>这是观察池，不是买入名单。</b></div>'
+    + '但 5% 的情况亏 24% 以上。<br><b>卖出（Lab104 实测）</b>：持有 20 天不动期望最高'
+    + '（熊 +5.63%、震荡 +6.00%）；任何止盈都会削峰——涨 10% 止盈胜率升到 69~70%、'
+    + '但均值掉到 +2.8~3.5%。<b>这是观察池，不是买入名单。</b></div>'
     + (OS.funnel ? '<div class="dim" style="font-size:11px;margin-top:6px">' + OS.funnel + '</div>' : '');
 }
 
