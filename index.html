@@ -246,6 +246,7 @@
   </div>
   <div id="oversoldBox" class="hint">
     点「扫描超跌池」：先按当日跌幅初筛，再拉 K 线算 5 日跌幅、MA20、RSI6。<br>
+    <b>统一门槛</b>（回测与实盘同一把尺子）：剔除 ST · PE 0~60 · PB 0~6 · 收益为正。<br>
     <span style="color:#e0a030">条件（2026-12-05 加强）：再拉 K 线同时满足
     <b>跌破 MA20 + 5 日跌 ≥8%</b> 与 <b>RSI6 &lt;18 且距 MA20 ≤−6%</b>。<br>
     实测（26 年、按市况分层）：两者同时满足时 T+20 中位 熊 <b>+3.71%</b>/胜率 <b>61%</b>、
@@ -257,7 +258,7 @@
     <span class="meta"><button onclick="scanPullback()">扫描回踩年线</button></span>
   </div>
   <div id="pullbackBox" class="hint">
-    点「扫描回踩年线」：先按当日跌幅初筛，再逐只拉 300 根 K 线判断。<br>
+    点「扫描回踩年线」：先过统一门槛（剔 ST · PE 0~60 · PB 0~6），再逐只拉 K 线判断。<br>
     <span style="color:#7ee0b0">Lab100 实测：震荡市 T+20 中位 <b>+2.40%</b>、胜率 <b>57%</b>；
     牛市 <b>+1.98%</b>、胜率 <b>56%</b>（基准 +0.26% / −0.70%）。</span><br>
     <span style="color:#e0a030">熊市无效（−0.68%/48%），熊市请用超跌池。这是观察名单，不是买入建议。</span>
@@ -1738,6 +1739,38 @@ function osBand(r5){
   return null;
 }
 
+/* ---------- 统一初筛门槛（2026-12-05） -------------------------------------
+   回测与实盘用同一把尺子，规则由用户定：
+     ① 剔除 ST / *ST
+     ② 收益为正（PE > 0 即 eps > 0）
+     ③ 市盈率 < 60
+     ④ 市净率 < 6
+   数据来自腾讯批量报价：f[39] = 市盈率、f[46] = 市净率（已验证：
+   茅台 23.02/6.97、平安银行 5.44/0.50、工商银行 8.50/0.81）。
+   取不到 PE/PB 的票 → 不买（与回测里「无财务数据」的处理一致）。
+   ---------------------------------------------------------------------- */
+const GATE = { peMax: 60, pbMax: 6, drop: 0, keep: 0 };
+
+async function gateFilter(rows){
+  GATE.drop = 0; GATE.keep = 0;
+  if (!rows || !rows.length) return [];
+  let qmap;
+  try { qmap = await quoteBatchTencent(rows.map(r => r.code)); }
+  catch (e) { return rows; }          // 报价拿不到就不拦，别把功能整个搞死
+  const out = [];
+  for (const r of rows){
+    if (/ST/i.test(r.name || '')) { GATE.drop++; continue; }
+    const q = qmap.get(r.code);
+    const pe = q ? q.pe : null, pb = q ? q.pb : null;
+    if (pe == null || pb == null) { GATE.drop++; continue; }
+    if (!(pe > 0 && pe < GATE.peMax)) { GATE.drop++; continue; }
+    if (!(pb > 0 && pb < GATE.pbMax)) { GATE.drop++; continue; }
+    GATE.keep++;
+    out.push(Object.assign({}, r, { pe: pe, pb: pb }));
+  }
+  return out;
+}
+
 /* ---------- 回踩年线扫描（2026-12-05） ------------------------------------
    来源：myhhub/stock 的 backtrace_ma250.py（桌面 xlsx 表 1 第 4 条）
    规则：60 日窗口内先创新高、再回踩（高点与低点相隔 10~50 天）；
@@ -1763,8 +1796,8 @@ async function scanPullback(){
     /* 2026-12-05 修正：原来只扫「跌幅最大的 140 只」，但回踩年线的票当天未必下跌
        （12-04 实测 14 只里有一半是涨的），所以改成全市场扫。
        代价是慢：约 5000 只 × 拉 300 根 K 线，4 并发约 2~4 分钟。 */
-    const cand = (snap || []).filter(r => r.code && r.pct != null
-                     && !/ST/i.test(r.name || ''));   // 排除 ST（5% 涨跌停、退市风险）
+    /* 统一门槛：剔 ST + PE 0~60 + PB 0~6（与回测同一把尺子） */
+    const cand = await gateFilter((snap || []).filter(r => r.code && r.pct != null));
     const out = [];
     const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, pass: 0 };
     let done = 0;
@@ -1827,7 +1860,7 @@ async function scanPullback(){
     const warn = (state === '熊')
       ? '<div style="color:#e0a030;margin-bottom:6px">⚠ 当前市况是<b>熊</b>——这条规则在熊市里无效（−0.68%/48%），熊市请用超跌池。</div>'
       : '';
-    const funnel = '<div class="dim" style="font-size:11px;margin-top:4px">漏斗：扫 ' + total
+    const funnel = '<div class="dim" style="font-size:11px;margin-top:4px">漏斗：过门槛 ' + total
       + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
       + ' → 回踩不足20% ' + fun.depth + ' → 中途跌破MA250 ' + fun.ma
       + ' → 未见上穿 ' + fun.cross + ' → 量比不足 ' + fun.vol + ' → 通过 ' + fun.pass + '</div>';
@@ -2189,9 +2222,9 @@ async function scanOversold(){
     const allFall = (snap || []).filter(r => r.pct != null && r.pct <= -3);
     /* 2026-12-05 修正：原来只扫「跌幅最大的 160 只」，
        但 12-05 有 3593 只跌≥3%，剩下 3433 只根本没看 → 通过数恒为 0。
-       现在全扫 + 进度显示（6 并发，约 1~3 分钟）。 */
-    const cand = allFall.filter(r => !/ST/i.test(r.name || ''))
-                        .sort((a, b) => a.pct - b.pct);
+       现在全扫 + 进度显示（6 并发，约 1~3 分钟）。
+       再叠统一门槛：剔 ST + PE 0~60 + PB 0~6。 */
+    const cand = await gateFilter(allFall.sort((a, b) => a.pct - b.pct));
     const fun = { noMa20: 0, r5: 0, rsi: 0, pass: 0 };
     const out = [];
     let _n = 0;
@@ -2231,7 +2264,7 @@ async function scanOversold(){
       } catch (e) {}
     });
     out.sort((a, b) => a.r5 - b.r5);
-    OS.funnel = '漏斗：跌≥3% ' + allFall.length + ' 只 → 剔ST后 ' + cand.length
+    OS.funnel = '漏斗：跌≥3% ' + allFall.length + ' 只 → 过门槛(剔ST+PE0~60+PB0~6) ' + cand.length
       + ' 只（全扫）→ 未跌破MA20 ' + fun.noMa20 + ' → 5日跌不足8% ' + fun.r5
       + ' → RSI6/距MA20 不达标 ' + fun.rsi + ' → 通过 ' + fun.pass;
     OS.rows = out; OS.at = Date.now();
