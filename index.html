@@ -241,7 +241,7 @@
   <div class="dist" id="distWrap"></div>
   <div id="ma60BoxTop"></div>
   <div class="col-title" style="margin-top:16px">
-    <span>超跌观察池 <em>跌破 20 日线 + 5 日跌幅 ≥8%</em></span>
+    <span>超跌观察池 <em>破MA20 + 5日跌≥8% + RSI6&lt;18 + 距MA20≤−6%</em></span>
     <span class="meta"><button onclick="scanOversold()">扫描超跌池</button></span>
   </div>
   <div id="oversoldBox" class="hint">
@@ -2180,8 +2180,12 @@ async function scanOversold(){
     } catch (e) {}
 
     const snap = await marketSnapshot(false);
-    const cand = (snap || []).filter(r => r.pct != null && r.pct <= -3)
-                            .sort((a, b) => a.pct - b.pct).slice(0, 160);
+    /* 2026-12-05：ST 要排除（5% 涨跌停 + 退市风险，形态完全不同）。
+       实测剔除 ST 后策略表现不变（熊 +3.70% vs +3.71%），所以这是产品口径问题，不是回测问题。 */
+    const allFall = (snap || []).filter(r => r.pct != null && r.pct <= -3);
+    const cand = allFall.filter(r => !/ST/i.test(r.name || ''))
+                        .sort((a, b) => a.pct - b.pct).slice(0, 160);
+    const fun = { noMa20: 0, r5: 0, rsi: 0, pass: 0 };
     const out = [];
     await mapLimit(cand, 4, async (r) => {
       try {
@@ -2190,9 +2194,9 @@ async function scanOversold(){
         if (cl.length < 25) return;
         const close = cl[cl.length - 1];
         const ma20 = cl.slice(-20).reduce((a, x) => a + x, 0) / 20;
-        if (close >= ma20) return;
+        if (close >= ma20) { fun.noMa20++; return; }
         const r5 = (close / cl[cl.length - 6] - 1) * 100;
-        if (r5 > -8) return;
+        if (r5 > -8) { fun.r5++; return; }
         /* 2026-12-05 加强：Lab103 实测「5日跌8%+破MA20」与「RSI6<18 且距MA20−6%」同时满足时，
            T+20 中位 熊 +3.71%/61%、震荡 +4.42%/64%（单独用分别是 +2.09%/+2.65%）。
            两个条件测的是同一件事（超卖深度），是"加深极端"，不是"确认"。 */
@@ -2206,12 +2210,16 @@ async function scanOversold(){
           if (au + ad > 0) rsi6 = 100 * au / (au + ad);
         } catch (e) {}
         const dist20 = (close / ma20 - 1) * 100;
-        if (!(rsi6 < 18 && dist20 < -6)) return;
+        if (!(rsi6 < 18 && dist20 < -6)) { fun.rsi++; return; }
+        fun.pass++;
         out.push({ code: r.code, name: r.name || r.code, price: r.price,
                    pct: r.pct, r5: r5, dev: dist20, rsi6: rsi6 });
       } catch (e) {}
     });
     out.sort((a, b) => a.r5 - b.r5);
+    OS.funnel = '漏斗：跌≥3% ' + allFall.length + ' 只 → 剔ST后 ' + cand.length
+      + ' 只（扫前 160）→ 未跌破MA20 ' + fun.noMa20 + ' → 5日跌不足8% ' + fun.r5
+      + ' → RSI6/距MA20 不达标 ' + fun.rsi + ' → 通过 ' + fun.pass;
     OS.rows = out; OS.at = Date.now();
     renderOversold(mktWeak, mktDev);
   } catch (e) {
@@ -2234,8 +2242,9 @@ function renderOversold(mktWeak, mktDev){
     + ' · ' + env
     + ' · <span class="dim">' + tm + '</span></div>';
   if (!rows.length){
-    box.innerHTML = head + '<div class="dim">没有符合条件的票（当日跌 3% 以上、跌破 MA20、5 日跌 8% 以上）。'
-      + '这通常意味着市场还没到恐慌区。</div>';
+    box.innerHTML = head + '<div class="dim">没有符合条件的票（需同时满足：跌破 MA20、5 日跌 ≥8%、'
+      + 'RSI6 &lt;18、距 MA20 ≤−6%）。这通常意味着市场还没到恐慌区。</div>'
+      + (OS.funnel ? '<div class="dim" style="font-size:11px;margin-top:4px">' + OS.funnel + '</div>' : '');
     return;
   }
   const body = rows.slice(0, 40).map(r => {
@@ -2251,8 +2260,10 @@ function renderOversold(mktWeak, mktDev){
     + '<div class="tbl-wrap" style="max-height:320px;overflow:auto"><table>'
     + '<thead><tr><th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th>'
     + '<th>5日</th><th>距MA20</th><th>档位</th></tr></thead><tbody>' + body + '</tbody></table></div>'
-    + '<div class="hint" style="margin-top:6px">历史口径：跌破 MA20 + 5 日跌 12% 以上 + 大盘弱，T+20 中位 +2.92%、胜率 57%，'
-    + '但 5% 的情况亏 24% 以上。<b>这是观察池，不是买入名单。</b></div>';
+    + '<div class="hint" style="margin-top:6px">条件（2026-12-05 加强）：跌破 MA20 + 5 日跌 ≥8% '
+    + '<b>且</b> RSI6 &lt;18 且距 MA20 ≤−6%。实测 T+20 中位：熊 +3.71%/胜率 61%、震荡 +4.42%/64%；'
+    + '但 5% 的情况亏 24% 以上。<b>这是观察池，不是买入名单。</b></div>'
+    + (OS.funnel ? '<div class="dim" style="font-size:11px;margin-top:6px">' + OS.funnel + '</div>' : '');
 }
 
 /* ============ 复盘报告（基于当前页面数据生成 Markdown） ============ */
