@@ -1848,7 +1848,10 @@ async function scanPullback(){
       + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>前高</th><th>距前高</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>'
       + '<div class="hint" style="margin-top:6px">这是「回踩年线」的观察名单：60 日内创新高、回踩不破 MA250、'
-      + '回踩幅度 ≥20%、高点量能是回踩的 2 倍以上。不是买入建议。</div>' + funnel;
+      + '回踩幅度 ≥20%、高点量能是回踩的 2 倍以上。不是买入建议。<br>'
+      + '<b>卖出（Lab105 实测）</b>：<b>回到 MA20 就卖</b> —— 熊市均值从 −0.01% 转正到 +0.90%、'
+      + '胜率 48%→66%；震荡市胜率 56%→71%，持有从 20 天缩到 8 天。'
+      + '（和超跌池相反：那个是"什么都别做"最好）</div>' + funnel;
   } catch (e) {
     box.innerHTML = '<span style="color:#d05050">扫描失败：' + esc(e.message || e) + '</span>';
   } finally {
