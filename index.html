@@ -1757,18 +1757,30 @@ async function scanPullback(){
     let state = null;
     try { state = (MA60.state && MA60.state.regime) ? MA60.state.regime.state : null; } catch (e) {}
     const snap = await marketSnapshot(false);
-    const cand = (snap || []).filter(r => r.pct != null && r.pct <= -1)
-                            .sort((a, b) => a.pct - b.pct).slice(0, 140);
+    /* 2026-12-05 修正：原来只扫「跌幅最大的 140 只」，但回踩年线的票当天未必下跌
+       （12-04 实测 14 只里有一半是涨的），所以改成全市场扫。
+       代价是慢：约 5000 只 × 拉 300 根 K 线，4 并发约 2~4 分钟。 */
+    const cand = (snap || []).filter(r => r.code && r.pct != null);
     const out = [];
-    await mapLimit(cand, 4, async (r) => {
+    let done = 0;
+    const total = cand.length;
+    const tick = () => {
+      if (done % 100 === 0 || done === total){
+        box.innerHTML = '<span class="dim">扫描中 ' + done + ' / ' + total
+          + '（全市场逐只拉 300 根 K 线，约 2~4 分钟）…</span>';
+      }
+    };
+    tick();
+    await mapLimit(cand, 6, async (r) => {
+      done++; tick();
       try {
-        const k = await kline(r.code, 101, 320);
+        const k = await kline(r.code, 101, 300);
         const rows = (k.rows || []).filter(x => +x.c > 0);
-        if (rows.length < 130) return;
+        if (rows.length < 270) return;
         const c = rows.map(x => +x.c), o = rows.map(x => +x.o), v = rows.map(x => +x.v);
         const n = c.length;
         const ma250 = i => {
-          if (i < 249) return NaN;
+          if (i < 249 || i >= n) return NaN;
           let s = 0; for (let j = i - 249; j <= i; j++) s += c[j];
           return s / 250;
         };
