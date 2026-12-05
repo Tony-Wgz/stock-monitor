@@ -1762,6 +1762,7 @@ async function scanPullback(){
        代价是慢：约 5000 只 × 拉 300 根 K 线，4 并发约 2~4 分钟。 */
     const cand = (snap || []).filter(r => r.code && r.pct != null);
     const out = [];
+    const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, pass: 0 };
     let done = 0;
     const total = cand.length;
     const tick = () => {
@@ -1776,7 +1777,7 @@ async function scanPullback(){
       try {
         const k = await kline(r.code, 101, 300);
         const rows = (k.rows || []).filter(x => +x.c > 0);
-        if (rows.length < 270) return;
+        if (rows.length < 270) { fun.bars++; return; }
         const c = rows.map(x => +x.c), o = rows.map(x => +x.o), v = rows.map(x => +x.v);
         const n = c.length;
         const ma250 = i => {
@@ -1793,12 +1794,12 @@ async function scanPullback(){
         for (let j = hiRel; j < seg.length; j++) if (seg[j] < seg[hiRel + loRel]) loRel = j - hiRel;
         const loIdx = hiIdx + loRel;
         const gapDays = loIdx - hiIdx;
-        if (gapDays < 10 || gapDays > 50) return;
-        if (!(c[n - 1] <= hiP * 0.8)) return;
+        if (gapDays < 10 || gapDays > 50) { fun.gap++; return; }
+        if (!(c[n - 1] <= hiP * 0.8)) { fun.depth++; return; }
         // 回踩全程在 MA250 上方
         for (let j = i0; j < n; j++){
           const m = ma250(j);
-          if (!isFinite(m) || c[j] <= m) return;
+          if (!isFinite(m) || c[j] <= m) { fun.ma++; return; }
         }
         // 前段由 MA250 下方上穿
         let crossed = false;
@@ -1806,9 +1807,10 @@ async function scanPullback(){
           const m = ma250(j);
           if (isFinite(m) && c[j] < m) { crossed = true; break; }
         }
-        if (!crossed) return;
+        if (!crossed) { fun.cross++; return; }
         const vh = v[hiIdx], vl = v[loIdx];
-        if (!(vl > 0 && vh / vl > 2)) return;
+        if (!(vl > 0 && vh / vl > 2)) { fun.vol++; return; }
+        fun.pass++;
         out.push({ code: r.code, name: r.name || r.code, price: r.price, pct: r.pct,
                    high: hiP, low: c[loIdx], reb: (c[n-1] / hiP - 1) * 100 });
       } catch (e) {}
@@ -1818,8 +1820,12 @@ async function scanPullback(){
     const warn = (state === '熊')
       ? '<div style="color:#e0a030;margin-bottom:6px">⚠ 当前市况是<b>熊</b>——这条规则在熊市里无效（−0.68%/48%），熊市请用超跌池。</div>'
       : '';
+    const funnel = '<div class="dim" style="font-size:11px;margin-top:4px">漏斗：扫 ' + total
+      + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
+      + ' → 回踩不足20% ' + fun.depth + ' → 中途跌破MA250 ' + fun.ma
+      + ' → 未见上穿 ' + fun.cross + ' → 量比不足 ' + fun.vol + ' → 通过 ' + fun.pass + '</div>';
     if (!out.length){
-      box.innerHTML = warn + '<span class="dim">今天没有符合「回踩年线」结构的票（这是正常结果）。</span>';
+      box.innerHTML = warn + '<span class="dim">今天没有符合「回踩年线」结构的票。</span>' + funnel;
       return;
     }
     const body = out.slice(0, 30).map(function(r){
@@ -1835,7 +1841,7 @@ async function scanPullback(){
       + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>前高</th><th>距前高</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>'
       + '<div class="hint" style="margin-top:6px">这是「回踩年线」的观察名单：60 日内创新高、回踩不破 MA250、'
-      + '回踩幅度 ≥20%、高点量能是回踩的 2 倍以上。不是买入建议。</div>';
+      + '回踩幅度 ≥20%、高点量能是回踩的 2 倍以上。不是买入建议。</div>' + funnel;
   } catch (e) {
     box.innerHTML = '<span style="color:#d05050">扫描失败：' + esc(e.message || e) + '</span>';
   } finally {
