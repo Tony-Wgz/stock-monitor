@@ -1813,7 +1813,7 @@ async function scanPullback(){
     /* 统一门槛：剔 ST + PE 0~60 + PB 0~6（与回测同一把尺子） */
     const cand = await gateFilter((snap || []).filter(r => r.code && r.pct != null), 200);
     const out = [];
-    const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, pass: 0 };
+    const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, atr: 0, pass: 0 };
     let done = 0;
     const total = cand.length;
     const tick = () => {
@@ -1864,6 +1864,15 @@ async function scanPullback(){
         if (!crossed) { fun.cross++; return; }
         const vh = v[hiIdx], vl = v[loIdx];
         if (!(vl > 0 && vh / vl > 2)) { fun.vol++; return; }
+        /* 2026-12-05 加低波动滤网（Lab118）：
+           近 10 日日均绝对涨跌幅 ≤10% 且 10 日最高收/最低收 >1.1
+           回踩年线 震荡 +1.13→+1.85、牛 +1.90→+2.62（胜率 +2pp，样本砍半） */
+        let atr10 = 0;
+        for (let j = n - 9; j < n; j++) atr10 += Math.abs(c[j] / c[j - 1] - 1) * 100;
+        atr10 /= 10;
+        let hi10 = -Infinity, lo10 = Infinity;
+        for (let j = n - 10; j < n; j++){ if (c[j] > hi10) hi10 = c[j]; if (c[j] < lo10) lo10 = c[j]; }
+        if (!(atr10 <= 10 && lo10 > 0 && hi10 / lo10 > 1.1)) { fun.atr++; return; }
         fun.pass++;
         out.push({ code: r.code, name: r.name || r.code, price: r.price, pct: r.pct,
                    high: hiP, low: c[loIdx], reb: (c[n-1] / hiP - 1) * 100 });
@@ -1898,6 +1907,8 @@ async function scanPullback(){
       + '</tr></thead><tbody>' + body + '</tbody></table></div>'
       + '<div class="hint" style="margin-top:6px">这是「回踩年线」的观察名单：60 日内创新高、回踩不破 MA250、'
       + '回踩幅度 ≥20%、高点量能是回踩的 2 倍以上。不是买入建议。<br>'
+      + '<b>滤网（Lab118）</b>：再加低波动条件（近 10 日日均绝对涨幅 ≤10%、10 日最高收/最低收 >1.1），'
+      + '震荡 +1.13→+1.85、牛 +1.90→+2.62。<br>'
       + '<b>卖出（Lab105 实测）</b>：<b>回到 MA20 就卖</b> —— 熊市均值从 −0.01% 转正到 +0.90%、'
       + '胜率 48%→66%；震荡市胜率 56%→71%，持有从 20 天缩到 8 天。'
       + '（和超跌池相反：那个是"什么都别做"最好）</div>' + funnel;
