@@ -4503,6 +4503,69 @@ async function refreshPreMarket(){
 }
 
 /* ---------- 主流程 ---------- */
+/* ---------- 筹码分布（2026-12-06） ----------------------------------------
+   算法（通达信同款思路的简化版）：
+     ① 把窗口内 [最低价, 最高价] 分成 60 格
+     ② 每日收盘后：旧筹码 ×(1 − 换手率)
+     ③ 当日换手率对应的筹码，按 [low, high] 均摊进网格
+     ④ 派生：平均成本、获利比例、SCR70/SCR90 集中度
+   ⚠ 换手率由「成交量 ÷ 流通股本」估算，单位异常时做 [0.1%, 50%] 夹取；
+     所以这是近似值，用于理解抛压结构，不是精确复刻通达信。
+   Lab129 实测：这些指标对超跌/回踩池没有增量（±0.1pp），故只做展示，不进筛选。
+   ---------------------------------------------------------------------- */
+function chipSummary(rows, floatShares){
+  const n = rows.length;
+  if (n < 60) return null;
+  const BINS = 60;
+  const cl = rows.map(x => +x.c), hi = rows.map(x => +x.h), lo = rows.map(x => +x.l), vo = rows.map(x => +x.v);
+  let loP = Infinity, hiP = -Infinity;
+  for (let i = 0; i < n; i++){ if (lo[i] < loP) loP = lo[i]; if (hi[i] > hiP) hiP = hi[i]; }
+  if (!(hiP > loP) || loP <= 0) return null;
+  const step = (hiP - loP) / BINS;
+  const chips = new Float64Array(BINS);
+  const idxOf = p => Math.max(0, Math.min(BINS - 1, Math.floor((p - loP) / step)));
+  for (let i = 0; i < n; i++){
+    let tr = 0.02;
+    if (floatShares && floatShares > 0 && vo[i] > 0){
+      tr = (vo[i] * 100) / floatShares;      // 量按「手」估
+      if (!(tr > 0)) tr = 0.02;
+    }
+    tr = Math.max(0.001, Math.min(0.5, tr));
+    for (let b = 0; b < BINS; b++) chips[b] *= (1 - tr);
+    const a = idxOf(lo[i]), b2 = idxOf(hi[i]);
+    const add = tr / (b2 - a + 1);
+    for (let b = a; b <= b2; b++) chips[b] += add;
+  }
+  let tot = 0; for (let b = 0; b < BINS; b++) tot += chips[b];
+  if (!(tot > 0)) return null;
+  const close = cl[n - 1];
+  let sumPV = 0, profit = 0;
+  for (let b = 0; b < BINS; b++){
+    const price = loP + (b + 0.5) * step;
+    sumPV += price * chips[b];
+    if (price < close) profit += chips[b];
+  }
+  const avg = sumPV / tot;
+  const scr = pct => {
+    const order = Array.from({length: BINS}, (_, b) => b).sort((x, y) => chips[y] - chips[x]);
+    let cum = 0, lo2 = Infinity, hi2 = -Infinity;
+    for (const b of order){
+      cum += chips[b];
+      const price = loP + (b + 0.5) * step;
+      if (price < lo2) lo2 = price;
+      if (price > hi2) hi2 = price;
+      if (cum / tot >= pct) break;
+    }
+    return (hi2 > lo2 && hi2 + lo2 > 0) ? (hi2 - lo2) / (hi2 + lo2) * 100 : 0;
+  };
+  const scr70 = scr(0.7), scr90 = scr(0.9);
+  let level = '非常发散';
+  if (scr70 < 10 && scr90 < 10) level = '高度集中';
+  else if (scr70 < 10 && scr90 <= 20) level = '相对密集';
+  else if (scr70 <= 20 && scr90 <= 20) level = '中度发散';
+  return { avg, profit: profit / tot, scr70, scr90, level, close };
+}
+
 async function loadDossier(codeArg){
   const raw = (codeArg || $('dossierInput').value || '').trim();
   if (!raw) return;
@@ -4536,7 +4599,14 @@ async function loadDossier(codeArg){
 
     dossierState = { code, name, q, basic, fin, holder, lift, predict, lhb, anns, flows, news, holders, nb, seats, hmSeats };
     $('dossierName').textContent = name + ' (' + code + ')';
-    renderDossier();
+    /* 筹码分布在这里算（本函数 async），渲染函数只读 D.chip */
+  try {
+    const kkC = await kline(code, 101, 260);
+    const rowsC = (kkC.rows || []).filter(x => +x.c > 0);
+    const fsC = (q && q.floatMcap && q.price) ? q.floatMcap / q.price : null;
+    dossierState.chip = chipSummary(rowsC, fsC);
+  } catch (e) { dossierState.chip = null; }
+  renderDossier();
     /* 龙虎榜买卖前5席位：主档案先出来，这块后台补，不阻塞。
        只在「近期有上榜记录」时才拉 —— 避免对绝大多数票白发 2 个请求。 */
     try {
@@ -4644,7 +4714,19 @@ function renderDossier(){
   const lhbTxt = lhb.length
     ? lhb.map(x => String(x.TRADE_DATE || '').slice(0, 10)).join('、')
     : '近 5 次无记录';
-  $('chipInfo').innerHTML = kv([
+    const chipRows = (function(){
+    const cs = D.chip;
+    if (!cs) return [];
+    const gap = (cs.close / cs.avg - 1) * 100;
+    return [
+      ['平均成本', cs.avg.toFixed(2) + '（现价 ' + (gap >= 0 ? '+' : '') + gap.toFixed(1) + '%）'],
+      ['获利比例', (cs.profit * 100).toFixed(0) + '%' + (cs.profit > 0.9 ? ' ⚠ 浮盈盘重' : '')],
+      ['筹码集中度', 'SCR70 ' + cs.scr70.toFixed(1) + ' · SCR90 ' + cs.scr90.toFixed(1) + '（' + cs.level + '）']
+    ];
+  })();
+
+$('chipInfo').innerHTML = kv([
+    ...chipRows,
     ['股东户数', holder ? holder.HOLDER_NUM.toLocaleString() + '（' + (holder.HOLDER_NUM_RATIO > 0 ? '+' : '') + holder.HOLDER_NUM_RATIO.toFixed(1) + '%）' : '--'],
     ['户数截止', holder ? String(holder.END_DATE || '').slice(0, 10) : '--'],
     ['人均持仓市值', holder && holder.AVG_MARKET_CAP ? yi(holder.AVG_MARKET_CAP) : '--'],
