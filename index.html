@@ -246,6 +246,8 @@
   </div>
   <div id="oversoldBox" class="hint">
     点「扫描超跌池」：先按当日跌幅初筛，再拉 K 线算 5 日跌幅、MA20、RSI6。<br>
+    <b>缩量过滤</b>（Lab131 实测）：当日换手率 ≤2% 才纳入——回踩要的是「无人问津地跌回来」，
+    加上这条后全样本 +1.32%→+2.01%，三市况三时期全改善。<br>
     <b>统一门槛</b>（回测与实盘同一把尺子）：<b>剔除 ST · 收益为正</b>（这两条永不放宽）·
     PE&lt;60 · PB&lt;6；样本不够时自动逐级放宽到 PE&lt;80/8 → 100/10 → 150/15 → 不限（漏斗里会注明放宽到第几档）。<br>
     <span style="color:#e0a030">条件（2026-12-05 加强）：再拉 K 线同时满足
@@ -1962,7 +1964,12 @@ async function scanPullback(){
        （12-04 实测 14 只里有一半是涨的），所以改成全市场扫。
        代价是慢：约 5000 只 × 拉 300 根 K 线，4 并发约 2~4 分钟。 */
     /* 统一门槛：剔 ST + PE 0~60 + PB 0~6（与回测同一把尺子） */
-    const cand = await gateFilter((snap || []).filter(r => r.code && r.pct != null), 200);
+    const gated = await gateFilter((snap || []).filter(r => r.code && r.pct != null), 200);
+    /* 2026-12-06 Lab130/131 实测：回踩年线要的是「缩量回踩」。
+       剔除当日换手 >2% 后：全样本 +1.32% → +2.01%，且三市况、三时期全部改善。
+       （超跌池相反 —— 那里要放量出清，剔除反而变差 −0.12~−0.30pp） */
+    const cand = gated.filter(r => r.turn == null || +r.turn <= 2);
+    const turnCut = gated.length - cand.length;
     const out = [];
     const fun = { bars: 0, gap: 0, depth: 0, ma: 0, cross: 0, vol: 0, atr: 0, pass: 0 };
     let done = 0;
@@ -2037,7 +2044,7 @@ async function scanPullback(){
     const funnel = '<div class="dim" style="font-size:11px;margin-top:4px">漏斗：过门槛'
       + (GATE.level > 1 ? '（放宽到第' + GATE.level + '档 PE<' + (GATE.peMax > 1e8 ? '不限' : GATE.peMax)
          + ' PB<' + (GATE.pbMax > 1e8 ? '不限' : GATE.pbMax) + '）' : '') + ' ' + total
-      + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
+      + ' 只 → 换手>2%剔掉 ' + turnCut + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
       + ' → 回踩不足20% ' + fun.depth + ' → 中途跌破MA250 ' + fun.ma
       + ' → 未见上穿 ' + fun.cross + ' → 量比不足 ' + fun.vol + ' → 通过 ' + fun.pass + '</div>';
     if (!out.length){
