@@ -1851,22 +1851,27 @@ async function scanStages(){
       } catch (e) {}
     });
 
-    out.sort((a, b) => (b.label === '离场陷阱警示' ? 1 : 0) - (a.label === '离场陷阱警示' ? 1 : 0)
-                      || a.pos - b.pos);
-    STG.rows = out;
+    /* 离场警示日均 66 只（Lab128 实测 463 个交易日），列出来会淹没真正有用的信号；
+       它已经在「检查持仓」里逐只提示，这里只报个数、不占表格。 */
+    const exitCnt = out.filter(r => r.label === '离场陷阱警示').length;
+    const shown = out.filter(r => r.label !== '离场陷阱警示');
+    shown.sort((a, b) => a.pos - b.pos);
+    STG.rows = shown;
     const order = ['稳健启动候选', '启动(无委比确认)', '主升加仓候选', '主升高抛预警',
                    '低位放量吸筹', '低位强拉升', '低位放量(待委比)', '高位出货风险', '离场陷阱警示'];
     const cnt = {};
     out.forEach(r => { cnt[r.label] = (cnt[r.label] || 0) + 1; });
-    const head = '<div style="margin-bottom:6px">共 <b>' + out.length + '</b> 只命中 · <span class="dim">'
-      + order.filter(l => cnt[l]).map(l => l + ' ' + cnt[l]).join(' · ') + '</span></div>';
-    if (!out.length){
-      box.innerHTML = head + '<span class="dim">今天没有命中任何阶段。</span>';
+    const head = '<div style="margin-bottom:6px">机会类 <b>' + shown.length + '</b> 只 · <span class="dim">'
+      + order.filter(l => cnt[l] && l !== '离场陷阱警示').map(l => l + ' ' + cnt[l]).join(' · ')
+      + (exitCnt ? '　｜　另：离场警示 ' + exitCnt + ' 只（见「检查持仓」）' : '')
+      + '</span></div>';
+    if (!shown.length){
+      box.innerHTML = head + '<span class="dim">今天没有机会类标签（离场类不在此表）。</span>';
       return;
     }
     const colorOf = l => l.includes('离场') || l.includes('高位') ? '#e08a8a'
       : (l.includes('高抛') || l.includes('待委比') ? '#e0a030' : '#7ee0b0');
-    const body = out.slice(0, 40).map(r =>
+    const body = shown.slice(0, 40).map(r =>
       '<tr><td class="l dim">' + esc(r.code) + '</td><td class="l">' + esc(r.name) + '</td>'
       + '<td>' + (+r.price).toFixed(2) + '</td>'
       + '<td class="' + (r.pct >= 0 ? 'red' : 'green') + '">' + (r.pct>=0?'+':'') + (+r.pct).toFixed(2) + '%</td>'
