@@ -1981,6 +1981,12 @@ async function checkHoldings(){
   if (!box) return;
   if (!list.length){ alert('先加入持仓'); return; }
   box.innerHTML = '<span class="dim">正在拉 ' + list.length + ' 只的日线…</span>';
+  /* 量能风险信号（Lab125 实测，2026-12-06）：
+       高位巨量：换手>10% 且 量比>5 且 60日位置≥80%  → T+20 中位 −8.67%、胜率 26%
+       存量对倒：换手>5%  且 量比<2                  → T+20 中位 −2%~−3%
+       KDJ J>80 超买过滤有效（J>80 的主升信号比 J≤80 差 1pp 以上） */
+  let qmap = null;
+  try { qmap = await quoteBatchTencent(list.map(h => h.code)); } catch (e) {}
   const rows = [];
   await mapLimit(list, 4, async (h) => {
     try {
@@ -2003,6 +2009,31 @@ async function checkHoldings(){
       if (n >= 2 && o[n-1] < c[n-2] * 0.97 && c[n-1] < o[n-1]) tags.push('② 低开3%且收阴');
       if (last >= 2 && pct[last] > 0 && pct[last-1] > 0 && pct[last-2] > 0) tags.push('③ 连涨三日');
       if (pos60 > 0.9 && v5 > 0 && v[n-1] > 1.5 * v5) tags.push('④ 高位放量');
+      /* —— Lab125 的两个量能风险信号 —— */
+      const q = qmap ? qmap.get(h.code) : null;
+      const turnNow = (q && q.turn != null) ? +q.turn : null;      // 换手率 %
+      const lb = (v5 > 0) ? v[n-1] / v5 : null;                    // 量比
+      if (turnNow != null && lb != null){
+        if (turnNow > 10 && lb > 5 && pos60 >= 0.8) tags.push('⑤ 高位巨量派发');
+        if (turnNow > 5 && lb < 2) tags.push('⑥ 存量对倒·无新资金');
+      }
+      // KDJ(9,3,3)：K/D 用通达信 SMA(X,3,1) 递推
+      try {
+        let K = 50, D = 50;
+        for (let i = 0; i < n; i++){
+          const st = Math.max(0, i - 8);
+          let hh = -Infinity, ll = Infinity;
+          for (let k2 = st; k2 <= i; k2++){
+            if (hi[k2] > hh) hh = hi[k2];
+            if (lo[k2] < ll) ll = lo[k2];
+          }
+          const rsv = (hh === ll) ? 50 : (c[i] - ll) / (hh - ll) * 100;
+          K = (rsv + 2 * K) / 3;
+          D = (K + 2 * D) / 3;
+        }
+        const J = 3 * K - 2 * D;
+        if (J > 80) tags.push('⑦ KDJ超买 J=' + J.toFixed(0));
+      } catch (e) {}
       rows.push({ code: h.code, name: k.name || '', price: c[n-1], pct: pct[last], tags: tags });
     } catch (e) {}
   });
