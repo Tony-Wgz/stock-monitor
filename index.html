@@ -1842,8 +1842,10 @@ async function scanEtfMomentum(){
         const m = momentumScore(c);
         if (!m) return;
         const last = rs[rs.length-1], prev = rs[rs.length-2];
+        const n25 = Math.min(25, c.length);
         rows.push({ name: e.name, tag: e.tag, sym: e.sym, close: c[c.length-1],
                     day: (c[c.length-1]/prev.c - 1)*100,
+                    chg25: (c[c.length-1]/c[c.length-n25] - 1)*100,
                     ann: m.ann, r2: m.r2, score: m.score });
       } catch (err) {}
     }));
@@ -1861,17 +1863,20 @@ async function scanEtfMomentum(){
         + '<td class="l dim">' + esc(r.tag) + '</td>'
         + '<td>' + (+r.close).toFixed(3) + '</td>'
         + '<td class="' + (r.day>=0?'red':'green') + '">' + (r.day>=0?'+':'') + r.day.toFixed(2) + '%</td>'
-        + '<td style="color:#7ee0b0">' + (r.ann*100).toFixed(1) + '%</td>'
+        + '<td class="' + (r.chg25>=0?'red':'green') + '">' + (r.chg25>=0?'+':'') + r.chg25.toFixed(2) + '%</td>'
         + '<td>' + r.r2.toFixed(2) + '</td>'
         + '<td><b>' + r.score.toFixed(2) + '</b></td></tr>';
     }).join('');
     box.innerHTML = '<div style="margin-bottom:6px">当前应持有 <b style="color:#7ee0b0">'
-      + esc(head.name) + '</b> <span class="dim">（动量打分 ' + head.score.toFixed(2)
-      + '，年化 ' + (head.ann*100).toFixed(1) + '%，拟合度 ' + head.r2.toFixed(2) + '）</span></div>'
+      + esc(head.name) + '</b> <span class="dim">（打分 ' + head.score.toFixed(2)
+      + '，25日 ' + (head.chg25>=0?'+':'') + head.chg25.toFixed(2) + '%，拟合度 ' + head.r2.toFixed(2) + '）</span></div>'
       + '<div class="tbl-wrap"><table><thead><tr>'
       + '<th class="l">标的</th><th class="l">类型</th><th>现价</th><th>今日</th>'
-      + '<th>动量年化</th><th>R²</th><th>打分</th></tr></thead><tbody>' + body + '</tbody></table></div>'
-      + '<div class="dim" style="font-size:11px;margin-top:4px">打分 = 年化 × R²；R² 低说明这 25 天走得不规整，动量不可信。</div>';
+      + '<th>25日</th><th>R²</th><th>打分</th></tr></thead><tbody>' + body + '</tbody></table></div>'
+      + '<div class="dim" style="font-size:11px;margin-top:4px">'
+      + '打分 = 斜率年化 × R²，看<b>相对排名</b>不要看绝对值——25 天窗口太短，斜率年化会被放大到几十上百个百分点。'
+      + '「25日」才是这段行情的真实涨跌。<br>'
+      + 'R² 低 = 这 25 天走得不规整 = 动量不可信。</div>';
   } catch (e) {
     box.innerHTML = '<span style="color:#d05050">推理失败：' + esc(e.message || e) + '</span>';
   } finally {
