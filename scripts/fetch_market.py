@@ -146,7 +146,10 @@ def _http_json(url, headers=None, timeout=25, retries=3):
     raise last
 
 
-ETF_CODES = os.path.join(OUT, "etf_codes.json")
+# 2026-12-07：缓存改放 data/（工作流会自动提交 data/，CI 每次都是干净检出，
+# 放 scripts/market/ 会被清掉，导致「退回缓存」的兜底从未生效过）
+ETF_CODES = os.path.join(HERE, "..", "data", "etf_codes.json")
+ETF_CODES_OLD = os.path.join(OUT, "etf_codes.json")
 
 
 def etf_code_list(size=100, pages=12):
@@ -176,19 +179,21 @@ def etf_code_list(size=100, pages=12):
         time.sleep(0.3)
     out = sorted(set(out))
     if len(out) < 500:
-        try:
-            old = json.load(open(ETF_CODES, encoding="utf-8"))
-            if len(old) > len(out):
-                print(f"    清单只拿到 {len(out)} 只，退回缓存 {len(old)} 只")
-                return old
-        except Exception:
-            pass
+        for cache in (ETF_CODES, ETF_CODES_OLD):
+            try:
+                old = json.load(open(cache, encoding="utf-8"))
+                if isinstance(old, list) and len(old) > len(out):
+                    print(f"    清单只拿到 {len(out)} 只，退回缓存 {len(old)} 只（{cache}）")
+                    return old
+            except Exception:
+                continue
     if len(out) >= 500:
-        try:
-            os.makedirs(OUT, exist_ok=True)
-            json.dump(out, open(ETF_CODES, "w", encoding="utf-8"))
-        except Exception:
-            pass
+        for cache in (ETF_CODES, ETF_CODES_OLD):
+            try:
+                os.makedirs(os.path.dirname(cache), exist_ok=True)
+                json.dump(out, open(cache, "w", encoding="utf-8"))
+            except Exception:
+                pass
     return out
 
 
@@ -279,15 +284,15 @@ def main():
         if not _day_final(d):
             print(f"  {d} 还没收盘（北京 15:05 前），不写入，等收盘后再采")
             continue
-        # 2026-12-04 事故：东财深证历史成交额取数失败 → 腾讯兜底只补收盘价（amt=0）
-        # → 沪市有额、深证为 0 → 把「沪市单边」写成「两市」，杠杆率被动翻倍（134.8→235.5）
-        # 规则：任一边成交额是兜底补的 0，就必须整行改用腾讯的两市合计，不许相加
+        # 2026-12-04 事故：东财深证历史成交额取数失败 → 腾讯兜底只补了收盘价（amt=0）
+        # → sh 有额、sz 为 0 → 把「沪市单边」写成「两市」，杠杆率被动翻倍（134.8→235.5）
+        # 规则：任一边的成交额是兜底补的 0，就必须整行用腾讯的「两市合计」，不许相加
         sh_zero = sh_amt[d]["amt"] <= 0
         sz_zero = sz_amt[d]["amt"] <= 0
         live_amt = (live.get(d) or {}).get("amt") or 0
         if (sh_zero or sz_zero) and live_amt > 0:
             amt = live_amt
-            print(f"  {d} 指数成交额缺一边（沪{'缺' if sh_zero else '有'}/深{'缺' if sz_zero else '有'}），改用腾讯两市合计 {amt:,.0f} 亿")
+            print(f"  {d} 指数成交额有一边缺失（沪{'缺' if sh_zero else '有'}/深{'缺' if sz_zero else '有'}），改用腾讯两市合计 {amt:,.0f} 亿")
         else:
             amt = sh_amt[d]["amt"] + sz_amt[d]["amt"]
         if amt <= 0 and live_amt > 0:
