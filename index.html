@@ -2045,8 +2045,8 @@ async function scanPullback(){
       : '';
     const funnel = '<div class="dim" style="font-size:11px;margin-top:4px">漏斗：过门槛'
       + (GATE.level > 1 ? '（放宽到第' + GATE.level + '档 PE<' + (GATE.peMax > 1e8 ? '不限' : GATE.peMax)
-         + ' PB<' + (GATE.pbMax > 1e8 ? '不限' : GATE.pbMax) + '）' : '') + ' ' + total
-      + ' 只 → 换手>2%剔掉 ' + turnCut + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
+         + ' PB<' + (GATE.pbMax > 1e8 ? '不限' : GATE.pbMax) + '）' : '') + ' ' + (total + turnCut)
+      + ' 只 → 换手>2%剔掉 ' + turnCut + ' 只 → 待扫 ' + total + ' 只 → K线不足270根 ' + fun.bars + ' → 高点间隔不符 ' + fun.gap
       + ' → 回踩不足20% ' + fun.depth + ' → 中途跌破MA250 ' + fun.ma
       + ' → 未见上穿 ' + fun.cross + ' → 量比不足 ' + fun.vol + ' → 通过 ' + fun.pass + '</div>';
     if (!out.length){
