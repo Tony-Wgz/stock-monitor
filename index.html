@@ -173,6 +173,7 @@
 <div class="statusbar">
   <span class="pill" id="mkState">—</span>
   <span id="dataDate" class="dd">数据日 —</span>
+  <span id="mainStale" class="dd" style="display:none;color:#e0a030">主力净额为上一交易日</span>
   <span class="dim" id="lastUpdate">尚未刷新</span>
   <button id="btnRefresh" onclick="manualRefresh()">↻ 立即刷新</button>
   <label><input type="checkbox" id="autoRefresh" checked onchange="onAutoToggle()"> 自动刷新</label>
@@ -1593,6 +1594,7 @@ const S = {
   summary: '',
   dataDate: '',         // 数据所属交易日（来自东财 TRADE_DATE）
   snapDate: '',         // 快照报表自己的交易日
+  mainStale: false,     // 实时模式下来自兜底的「主力净额」是否为昨日数据
   liveMode: false,      // 报表过期 → 已切实时全扫
   sectorDate: '',       // 板块数据实际所属日期
   lastUpdate: null,     // 最后一次成功刷新的时刻
@@ -4896,14 +4898,20 @@ async function liveSnapshot(force){
   const qmap = await quoteBatch(S.universeAll);
   const rows = [];
   if (!S.mainCache) S.mainCache = new Map();
+  let _staleCnt = 0, _totCnt = 0;
   qmap.forEach(q => {
     if (q.price == null) return;
+    _totCnt++;
     // 腾讯兜底时没有主力净额 → 用日报（mainCache）补，保证排序/选股在降级模式下仍可用
+    // ⚠ 补来的是「上一交易日」的数，不是今天的 —— 下面用 S.mainStale 在状态栏显式提示
     let main = q.main, mainPct = q.mainPct;
-    if (main == null && S.mainCache.has(q.code)) main = S.mainCache.get(q.code);
+    if (main == null && S.mainCache.has(q.code)) { main = S.mainCache.get(q.code); _staleCnt++; }
     rows.push({ code: q.code, name: q.name, price: q.price, pct: q.pct,
                 turn: q.turn, amount: q.amount, main: main, mainPct: mainPct, mcap: q.mcap });
   });
+  S.mainStale = _totCnt > 200 && (_staleCnt / _totCnt) > 0.5;
+  const _ms = $('mainStale');
+  if (_ms) _ms.style.display = S.mainStale ? '' : 'none';
   CACHE.mem.set('live', { t: Date.now(), v: rows });
   return rows;
 }
