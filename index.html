@@ -2465,14 +2465,27 @@ async function scanOversold(){
         /* 2026-12-05 加强：Lab103 实测「5日跌8%+破MA20」与「RSI6<18 且距MA20−6%」同时满足时，
            T+20 中位 熊 +3.71%/61%、震荡 +4.42%/64%（单独用分别是 +2.09%/+2.65%）。
            两个条件测的是同一件事（超卖深度），是"加深极端"，不是"确认"。 */
+        /* 2026-12-07 修正：原来这里算的是「14 期简单平均 RSI」，
+           周期错（应为 6）且没做 Wilder 平滑 → 数值远高于真实 RSI6，
+           RSI<18 几乎不可能成立（那天 240 只全部卡在这一条，结果恒为 0）。
+           现在改成标准 Wilder RSI(6)，与回测口径一致。 */
         let rsi6 = 50;
         try {
-          let au = 0, ad = 0;
-          for (let k = Math.max(1, cl.length - 14); k < cl.length; k++) {
-            const d = cl[k] - cl[k - 1];
-            au += d > 0 ? d : 0; ad += d < 0 ? -d : 0;
+          const L = cl.length;
+          if (L >= 20) {
+            let au = 0, ad = 0;
+            for (let k = 1; k <= 6; k++) {
+              const d = cl[k] - cl[k - 1];
+              if (d > 0) au += d; else ad -= d;
+            }
+            au /= 6; ad /= 6;
+            for (let k = 7; k < L; k++) {
+              const d = cl[k] - cl[k - 1];
+              au = (au * 5 + (d > 0 ? d : 0)) / 6;
+              ad = (ad * 5 + (d < 0 ? -d : 0)) / 6;
+            }
+            rsi6 = (au + ad) > 0 ? 100 * au / (au + ad) : 50;
           }
-          if (au + ad > 0) rsi6 = 100 * au / (au + ad);
         } catch (e) {}
         const dist20 = (close / ma20 - 1) * 100;
         if (!(rsi6 < 18 && dist20 < -6)) { fun.rsi++; return; }
