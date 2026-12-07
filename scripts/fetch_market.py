@@ -280,7 +280,17 @@ def main():
             pass
 
     dates = sorted(set(sh_amt) & set(sz_amt))
-    for d in dates[-a.days:]:
+    # 2026-12-07：按「缺口长度」自动决定补几天，而不是死用 --days 6。
+    # 电脑关机两三天后开机，一次补采就能把中间缺的交易日全部补齐（上限 30 天）。
+    use_days = a.days
+    if by_date:
+        old_last = max(by_date)
+        after = [d for d in dates if str(d) > str(old_last)]
+        if after:
+            use_days = min(30, max(a.days, len(after) + 1))
+            if use_days > a.days:
+                print(f"  检测到缺口 {len(after)} 个交易日（最后已存 {old_last}），本次补 {use_days} 天")
+    for d in dates[-use_days:]:
         if not _day_final(d):
             print(f"  {d} 还没收盘（北京 15:05 前），不写入，等收盘后再采")
             continue
