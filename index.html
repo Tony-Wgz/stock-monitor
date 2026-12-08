@@ -10979,8 +10979,32 @@ function renderFunnel(){
 
   const ice = FSTATE.gate && FSTATE.gate.ok === false;
   const title = ice ? '观察名单（冰点日不推荐）' : '今日候选（低PB+低波排序）';
+  /* 2026-12-08（用户提出）：名单分两种性质，必须显式区分——
+       盘后/盘前  → 基于某个交易日的收盘定稿，可作次日参考（稳定）
+       盘中/午休  → 价格在动，只是当时的提示，收盘后重扫才定稿（不稳定）
+     盘中扫描出现的 4~5% 日内漂移，就是这个区别造成的。 */
+  let phaseBanner = '';
+  try {
+    const st = marketState();
+    const at = FSTATE.at ? new Date(FSTATE.at).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+    if (st.k === 'open' || st.k === 'lunch'){
+      phaseBanner = '<div style="margin:6px 0 4px;padding:6px 9px;border-radius:6px;'
+        + 'background:rgba(224,160,48,.10);border:1px solid rgba(224,160,48,.35);font-size:11.5px;color:#e0a030">'
+        + '<b>⚠ 盘中实时候选（' + st.t + '，扫描于 ' + at + '）</b>：价格在实时变化，'
+        + '这只是<u>当时</u>的提示，不是稳定名单——同一只票十分钟后可能已不满足条件。'
+        + '<b>收盘（15:05 之后）重扫一次才是当天的定稿。</b></div>';
+    } else {
+      let dd = '';
+      try { dd = dataDate8(); } catch (e) {}
+      phaseBanner = '<div style="margin:6px 0 4px;padding:6px 9px;border-radius:6px;'
+        + 'background:rgba(126,224,176,.08);border:1px solid rgba(126,224,176,.30);font-size:11.5px;color:#7ee0b0">'
+        + '<b>✓ 基于收盘数据的定稿名单</b>'
+        + (dd ? '（数据日 ' + dd.slice(0,4) + '-' + dd.slice(4,6) + '-' + dd.slice(6,8) + '）' : '')
+        + '：这份名单作为<u>下一个交易日</u>的参考是稳定的，不会因为盘中波动而变。</div>';
+    }
+  } catch (e) {}
   const recHtml = FSTATE.l4.length
-    ? '<h3 style="margin-top:16px">' + title + '（' + FSTATE.l4.length + '）</h3>'
+    ? '<h3 style="margin-top:16px">' + title + '（' + FSTATE.l4.length + '）</h3>' + phaseBanner
       + FSTATE.l4.map((r, i) =>
         '<div style="padding:9px 11px;margin-bottom:7px;background:#16161b;border:1px solid #26262e;border-radius:8px">'
         + '<div><b>' + (i + 1) + '. ' + esc(r.name) + '</b> <span class="dim">' + r.code + '</span>'
