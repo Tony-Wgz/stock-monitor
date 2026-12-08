@@ -380,7 +380,12 @@
     <b>L1 硬门槛</b>：只沪深主板（排科创/创业/北交）· 非 ST · 股价 &lt;60 元 · 总市值 &lt;300 亿 · PE(TTM)&gt;0 · 归母净利&gt;0 · <b>扣非净利&gt;0</b>（挡掉卖资产/补贴撑起的一次性利润）· ROE 10%~50%（上限防低净资产异常值）<br>
     <b>L2 排雷</b>：排除破 20/60 日高 · 近 20 日涨 ≥20% · 放量滞涨 · 120 日价格分位 &gt;88% · 长期停牌（原「股价&gt;MA60 + MA20向上」按回测已删除）<br>
     <b>L3 量能矩阵</b>：位置（距60日低：≤15%低 / 15~40%中 / >40%高）× 量比（今日量÷前5日均量）× 换手，套八组合口诀；<b>回避</b>冷门双低、存量对倒、高位诱多、高位派发、高位天量<br>
-    <b>L4 观察</b>：只取矩阵判定为「buy」的（低位启动 / 主升加速 / 低位吸筹），再排除距高&lt;3% 和同行业重复，取前 5；每只给「为什么选」和「错在哪」<br>
+    <b>L4 候选</b>：<span style="color:#7ee0b0">2026-12-08 改版</span> —— 量价标签<b>不再做前置筛选，只做标注</b>（显示这是什么形态，不参与淘汰），
+     过完 L1 硬门槛 + L2 排雷的票全部进入候选，再按<b>低PB + 低波动</b>排序、排除距高&lt;3%、同行业只留一只，取前 5；每只给「为什么选」和「错在哪」<br>
+     <span style="color:#a0a0b0">改版理由：量价 buy 标签经十轮回测 + FDR 校正<b>无显著预测力</b>，而低PB+低波动是验证过的（低波 t=+3.69）。
+     用没验证的条件做前置筛选，会把后面验证过的因子挡在外面。</span><br>
+     <span style="color:#e0a030">但要知道这个排序的底细</span>：低PB+低波动五年回测 均值 +12.1% / <b>中位数 −12.9%</b>，全市场 均值 −13.6% / 中位数 −35.7%
+     —— <b>它是「少亏 23pp」的组合，不是赚钱组合</b>。<br>
     <b style="color:#e0a030">⚠ 统计边界</b>：十轮回测（5606 只 · 1285 个交易日 · 243 个参数口径）用 Benjamini-Hochberg FDR 校正后，
     <b>没有任何买入信号显著</b>；唯一显著的是负信号（追涨必亏）。所以这一层是<b>观察名单</b>，不是买入建议。<br>
     <b>台账联动</b>：中池抽 10 只、小池全部、推荐全部自动入账，两周后能看出哪一级真正有效
@@ -10575,26 +10580,14 @@ function funnelL3(rows){
 function funnelL4(rows){
   const C = FUNNEL_CFG;
   const excluded = [];
-  /* 矩阵判定为 buy 的才进推荐池；watch 留在小池观察。
-     —— 但普涨/普跌日 buy 可能为 0，硬排会让 L4 归零。
-        放宽：buy 不足 3 只时，从 watch 里按低PB+低波动补进来，并标注降级。 */
-  let pool = rows.filter(r => (r.cls && r.cls.tone === 'buy'));
-  const watchPool = rows.filter(r => (r.cls && r.cls.tone === 'watch'));
+  /* 2026-12-08 改版（用户要求）：量价矩阵标签不再做「前置筛选」，只做「标注」。
+     原因：十轮回测 FDR 校正后，量价 buy 标签没有显著预测力；
+           而低PB+低波动排序是验证过的（低波 t=+3.69）。
+     用没验证的条件做前置筛选，会把后面验证过的因子挡在外面。
+     现在：L3 小池（已过 L1 硬门槛 + L2 排雷）全部进入候选，
+           量价标签只显示在卡片上「这是什么形态」，不参与淘汰。 */
+  let pool = rows.slice();
   FSTATE.l4FromWatch = 0;
-  if (pool.length < 3 && watchPool.length){
-    const need = Math.min(watchPool.length, 3 - pool.length);
-    /* 先按低PB+低波动排（此时还没算分，用简单键：pb 升序 + vol 升序） */
-    watchPool.sort((a, b) =>
-      ((a.pb == null ? 999 : a.pb) - (b.pb == null ? 999 : b.pb))
-      || ((a.vol == null ? 999 : a.vol) - (b.vol == null ? 999 : b.vol)));
-    pool = pool.concat(watchPool.slice(0, need));
-    FSTATE.l4FromWatch = need;
-  }
-  rows.forEach(r => {
-    if (pool.indexOf(r) < 0){
-      excluded.push({ code: r.code, name: r.name, why: '量能只到「' + ((r.cls && r.cls.label) || '无信号') + '」' });
-    }
-  });
   /* 排除：距 20 日高 <3%（明天容易高开回落）
      —— 但普涨日几乎所有票都贴着 20 日高，硬排会让 L4 归零。
         和 L2 一样做自动放宽：若剩余不足 3 只，把这批人放回来（按波动排序取前几只）。 */
@@ -10961,7 +10954,7 @@ function renderFunnel(){
     : '';
 
   const ice = FSTATE.gate && FSTATE.gate.ok === false;
-  const title = ice ? '观察名单（冰点日不推荐）' : '今日推荐';
+  const title = ice ? '观察名单（冰点日不推荐）' : '今日候选（低PB+低波排序）';
   const recHtml = FSTATE.l4.length
     ? '<h3 style="margin-top:16px">' + title + '（' + FSTATE.l4.length + '）</h3>'
       + FSTATE.l4.map((r, i) =>
