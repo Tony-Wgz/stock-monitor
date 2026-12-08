@@ -4066,6 +4066,20 @@ async function writeBackupFile(){
 
 /* 自动备份：采集完成后调用 */
 async function autoBackupLedger(){
+  /* 2026-12-08（用户提出）：盘中不自动备份。
+     原因：盘中拉的是实时快照，14:35 就写出了「台账_20261208.json（数据日 12-08）」，
+           可这个交易日还没收盘 —— 一旦你中途关掉页面，今天的正式台账就停在半截数据上。
+     也不能改回「昨天」：那样会用今天未收盘的数据覆盖昨天已定稿的台账。
+     所以盘中直接跳过，收盘（15:05）后再备份。 */
+  try {
+    const st = marketState();
+    if (st.k === 'open' || st.k === 'lunch'){
+      const el = $('fnBackupNote');
+      if (el) el.textContent = '盘中不自动备份 —— 等收盘（15:05 之后）再备份，'
+        + '避免把未收盘的数据写成当天的正式台账';
+      return { ok: false, skipped: '盘中' };
+    }
+  } catch (e) {}
   /* 写之前先把历史备份合并回来：localStorage 可能被浏览器清掉，文件才是主数据 */
   let merged = 0;
   try {
