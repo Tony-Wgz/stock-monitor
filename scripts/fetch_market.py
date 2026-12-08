@@ -135,6 +135,14 @@ def tencent_live():
     return out
 
 
+def _http_text(url, headers=None, timeout=25, encoding="utf-8"):
+    """拿原始文本（新浪返回的是 JS 数组 + GBK）"""
+    raw = http_get(url, timeout=timeout, headers=headers)
+    if isinstance(raw, bytes):
+        return raw.decode(encoding, "ignore")
+    return raw
+
+
 def _http_json(url, headers=None, timeout=25, retries=3):
     last = None
     for k in range(retries):
@@ -197,6 +205,58 @@ def etf_code_list(size=100, pages=12):
     return out
 
 
+def etf_amount_sina():
+    """新浪兜底：直接求和全市场 ETF 成交额 → (亿元, 只数, 只数)
+
+    2026-12-08 新增。push2 全市场接口从 12-07 起长期「连上就断」，
+    ETF 清单抓不到 → ETF 占比整天为空。
+    新浪的 etf_hq_fund 节点带 amount 字段，可全量分页（约 1746 只）。
+
+    ⚠ 口径必须剔除债券/货币 ETF，否则会把短融、银华日利那种几百亿的
+      货币基金算进来（全量 6164 亿 → 39.6%，剔除后 2845 亿 → 18.3%，
+      与历史上 push2 口径的 17.3~17.5% 对得上）。
+    """
+    import re
+    bad = re.compile(r"债|货币|短融|日利|理财|国债|政金|信用|现金|保证金|添利|稳利|快线")
+    rows = []
+    for page in range(1, 40):
+        url = ("https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+               f"Market_Center.getHQNodeData?page={page}&num=80&sort=amount&asc=0&node=etf_hq_fund")
+        got = None
+        for k in range(4):
+            try:
+                got = _http_text(url, {"Referer": "https://finance.sina.com.cn/"}, encoding="gbk")
+                break
+            except Exception as e:
+                if k == 3:
+                    print(f"    新浪 ETF 第 {page} 页失败: {type(e).__name__}")
+                time.sleep(1.5 * (k + 1))
+        if not got:
+            break
+        try:
+            j = json.loads(got) if got.strip().startswith("[") else []
+        except Exception:
+            j = []
+        if not j:
+            break
+        rows.extend(j)
+        time.sleep(0.2)
+    total, cover = 0.0, 0
+    for x in rows:
+        nm = str(x.get("name") or "")
+        if bad.search(nm):
+            continue
+        try:
+            v = float(x.get("amount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            total += v
+            cover += 1
+    print(f"    新浪 ETF 兜底：{len(rows)} 只清单 · {cover} 只有成交")
+    return total / 1e8, cover, len(rows)
+
+
 def etf_amount_all(batch=60):
     """汇总 ETF 当日成交额 → (亿元, 有成交只数, 清单只数)
 
@@ -204,8 +264,9 @@ def etf_amount_all(batch=60):
     一次 502 只毁掉一批（60 只），不会再让整轮作废（之前一页 502 就从 939 只掉到 300 只）。
     """
     codes = etf_code_list()
-    if not codes:
-        return 0.0, 0, 0
+    if not codes or len(codes) < 500:
+        print("    push2 清单不可用，改用新浪兜底")
+        return etf_amount_sina()
     total, cover = 0.0, 0
     for i in range(0, len(codes), batch):
         chunk = codes[i:i + batch]
