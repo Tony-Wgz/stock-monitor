@@ -4667,8 +4667,22 @@ function renderPreMarket(P){
 
   /* ③ 观察清单 */
   const picks = (p && p.picks) || [];
+  /* 2026-12-08（用户提出）：这张表原来写「昨收」，但值其实是扫描那一刻的价格。
+     如果扫描发生在盘中，它既不是昨收、也不是今收，而是「扫描价」。
+     同时把 ③ 那条「盘中结果」的警告也带过来，避免只看 ④ 的人误当定稿。 */
+  const obsIsLive = pIsToday;
+  const obsPriceLabel = obsIsLive ? '扫描价' : '昨收';
+  const obsWarn = obsIsLive
+    ? '<div style="margin:4px 0 6px;padding:6px 9px;border-radius:6px;background:rgba(224,160,48,.10);'
+      + 'border:1px solid rgba(224,160,48,.35);font-size:11.5px;color:#e0a030">'
+      + '⚠ 这份清单来自<b>今天盘中的扫描</b>（' + (function(){
+          try { return new Date(p.at).toLocaleString('zh-CN', { hour12: false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }); }
+          catch (e) { return '时间未记录'; }
+        })() + '），'
+      + '「扫描价」不是收盘价，名单明天开盘前可能已变。<b>收盘（15:05）后重扫才是定稿。</b></div>'
+    : '';
   const obsHtml = picks.length
-    ? '<div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">股票</th><th>昨收</th><th>MA20</th><th>距20日高</th><th class="l">昨日信号</th></tr></thead><tbody>'
+    ? obsWarn + '<div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">股票</th><th>' + obsPriceLabel + '</th><th>MA20</th><th>距20日高</th><th class="l">' + (obsIsLive ? '当前形态' : '昨日信号') + '</th></tr></thead><tbody>'
       + picks.map((r, i) => '<tr><td class="dim">' + (i + 1) + '</td>'
         + '<td class="l"><b>' + esc(r.name) + '</b> <span class="dim">' + r.code + '</span></td>'
         + '<td>' + (r.price == null ? '--' : (+r.price).toFixed(2)) + '</td>'
