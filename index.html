@@ -6804,9 +6804,18 @@ async function refreshMA60(){
           if (lastC2 > ma250 && br > 35 && ratio > 1) st = '牛';
           else if (lastC2 < ma250 && br < 25 && ratio < 1) st = '熊';
         }
+        /* 2026-12-08：DMI 择时（Lab152 实测，观察用，不参与上面的牛熊判定）
+             规则：ADX 上行 且 +DI>−DI → 持有；ADX 下行 且 +DI<−DI → 空仓
+             上证 26 年：+8.38%/年、回撤 −26.2%（Calmar 0.32，买入持有 0.05）
+             沪深300：  +12.06%/年、回撤 −27.3%（Calmar 0.44）
+             但 2021-2026 上证是 −1.59%（持有 +0.79%）—— 最近五年反而更差，所以只观察。 */
+        const d_up = adx[n-1] > adx[n-2];
+        const p_gt_n = pdi[n-1] > ndi[n-1];
         planA = { adx: A, ma250: ma250, above: lastC2 > ma250, breadth: br, nhnl: ratio,
                   nh: (b.nh != null ? b.nh : null), nl: (b.nl != null ? b.nl : null),
-                  state: st, date: b.date || null };
+                  state: st, date: b.date || null,
+                  pdi: pdi[n-1], ndi: ndi[n-1], adxPrev: adx[n-2],
+                  dmiSignal: (d_up && p_gt_n) ? 'hold' : ((!d_up && !p_gt_n) ? 'cash' : 'none') };
       }
     } catch (e) {}
     let regime = null;
@@ -7170,6 +7179,18 @@ function regimeHtml(rg, pa){
       + '站上年线个股 ' + (b == null ? '—' : b.toFixed(1) + '%') + ' · '
       + '新高/新低 ' + (pa.nh == null ? '—' : pa.nh + '/' + pa.nl + (r == null ? '' : '（' + r.toFixed(2) + '）'))
       + '</span>'
+      + (function(){
+          if (pa.pdi == null || pa.ndi == null) return '';
+          const lab = pa.dmiSignal === 'hold' ? '趋势向上 · 可持仓'
+                    : (pa.dmiSignal === 'cash' ? '趋势向下 · 空仓' : '无明确信号');
+          const col2 = pa.dmiSignal === 'hold' ? '#7ee0b0' : (pa.dmiSignal === 'cash' ? '#e08a8a' : '#8a8a94');
+          return '<div style="margin-top:4px;font-size:11px">'
+            + '<b style="color:' + col2 + '">DMI 择时（观察用）：' + lab + '</b>'
+            + '<span class="dim">　ADX ' + pa.adx.toFixed(1)
+            + (pa.adx > pa.adxPrev ? ' ↑' : ' ↓')
+            + ' · +DI ' + pa.pdi.toFixed(1) + ' · −DI ' + pa.ndi.toFixed(1)
+            + '　（26年：上证 +8.38%/回撤−26%，但 2021-2026 只有 −1.59% —— 只观察，不改判定）</span></div>';
+        })()
       + '<div style="margin-top:3px">'
       + (pa.state === '熊'
           ? '本档适用：<span style="color:#7ee0b0">超跌买入（T+20 中位 +3.89%、胜率 60%，全档最强）</span>'
