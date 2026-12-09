@@ -5002,7 +5002,7 @@ function chipSummary(rows, floatShares){
      data&p=N → v_detail_data_<sym> = [页号, "序号/时间/价格/涨跌/手数/金额/B|S|M|..."]
    实时：盘中每 30 秒只补最后一页（增量），第一次打开拉全量。
    ---------------------------------------------------------------------- */
-const TICKSTAT = { code: '', sym: '', date: '', pages: 0, ticks: [], busy: false, timer: null, at: 0, full: false };
+const TICKSTAT = { code: '', sym: '', date: '', pages: 0, ticks: [], busy: false, timer: null, at: 0, full: false, by: 'vol' };
 
 function tickScriptVar(url, vname){
   return new Promise(function(resolve, reject){
@@ -5084,29 +5084,37 @@ async function tickLoadTail(){
 function tickStats(ticks, th){
   const TH = th || 500;
   let vol = 0, amt = 0, bigB = 0, bigS = 0, smB = 0, smS = 0, unk = 0, bigCnt = 0, outv = 0, inv = 0;
+  let aB = 0, aS = 0, aSmB = 0, aSmS = 0, aUnk = 0;   // 金额口径
   let hi = -Infinity, lo = Infinity, first = null, last = null;
   ticks.forEach(function(t){
     if (!isFinite(t.vol) || t.vol <= 0) return;
     vol += t.vol; amt += (t.amt || 0);
     const big = t.vol >= TH;
     if (big) bigCnt++;
-    if (t.dir === 'B'){ big ? bigB += t.vol : smB += t.vol; outv += t.vol; }
-    else if (t.dir === 'S'){ big ? bigS += t.vol : smS += t.vol; inv += t.vol; }
-    else unk += t.vol;
+    const a = (t.amt || 0);
+    if (t.dir === 'B'){ if (big){ bigB += t.vol; aB += a; } else { smB += t.vol; aSmB += a; } outv += t.vol; }
+    else if (t.dir === 'S'){ if (big){ bigS += t.vol; aS += a; } else { smS += t.vol; aSmS += a; } inv += t.vol; }
+    else { unk += t.vol; aUnk += a; }
     if (t.px > hi) hi = t.px;
     if (t.px < lo) lo = t.px;
     if (first === null) first = t;
     last = t;
   });
   const pct = v => vol > 0 ? v / vol * 100 : 0;
+  const apct = v => amt > 0 ? v / amt * 100 : 0;
   return { vol, amt, bigB, bigS, smB, smS, unk, bigCnt, outv, inv, hi, lo, first, last,
-           n: ticks.length, pBigB: pct(bigB), pBigS: pct(bigS), pSmB: pct(smB),
-           pSmS: pct(smS), pUnk: pct(unk), th: TH };
+           aB, aS, aSmB, aSmS, aUnk,
+           pBigB: pct(bigB), pBigS: pct(bigS), pSmB: pct(smB), pSmS: pct(smS), pUnk: pct(unk),
+           aPBigB: apct(aB), aPBigS: apct(aS), aPSmB: apct(aSmB), aPSmS: apct(aSmS), aPUnk: apct(aUnk),
+           th: TH };
 }
 
 function tickPie(st){
   // conic-gradient 饼图：主买大单→主卖大单→主买小单→主卖小单→不明
-  const a = st.pBigB, b = a + st.pBigS, c = b + st.pSmB, d = c + st.pSmS;
+  const byAmt = (TICKSTAT.by === 'amt');
+  const p1 = byAmt ? st.aPBigB : st.pBigB, p2 = byAmt ? st.aPBigS : st.pBigS;
+  const p3 = byAmt ? st.aPSmB : st.pSmB, p4 = byAmt ? st.aPSmS : st.pSmS;
+  const a = p1, b = a + p2, c = b + p3, d = c + p4;
   const g = 'conic-gradient('
     + '#d03030 0% ' + a.toFixed(2) + '%,'
     + '#2e9e4f ' + a.toFixed(2) + '% ' + b.toFixed(2) + '%,'
@@ -5142,18 +5150,23 @@ function tickRender(){
     return '<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px solid #1c1c22">'
       + '<span class="dim">' + r[0] + '</span><b>' + r[1] + '</b></div>';
   }).join('');
+  const byAmt = (TICKSTAT.by === 'amt');
   const legend = [
-    ['主买大单', st.pBigB, '#d03030'],
-    ['主卖大单', st.pBigS, '#2e9e4f'],
-    ['主买小单', st.pSmB, '#e08080'],
-    ['主卖小单', st.pSmS, '#7fd09f'],
-    ['不明成交', st.pUnk, '#5a5a66'],
+    ['主买大单', byAmt ? st.aPBigB : st.pBigB, '#d03030'],
+    ['主卖大单', byAmt ? st.aPBigS : st.pBigS, '#2e9e4f'],
+    ['主买小单', byAmt ? st.aPSmB : st.pSmB, '#e08080'],
+    ['主卖小单', byAmt ? st.aPSmS : st.pSmS, '#7fd09f'],
+    ['不明成交', byAmt ? st.aPUnk : st.pUnk, '#5a5a66'],
   ].map(function(x){
     return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'
       + '<i style="width:10px;height:10px;border-radius:2px;background:' + x[2] + ';display:inline-block"></i>'
       + '<span class="dim">' + x[0] + '</span><b style="margin-left:auto">' + x[1].toFixed(0) + '%</b></div>';
   }).join('');
-  box.innerHTML = '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">'
+  const sw = '<div style="display:flex;gap:6px;margin-bottom:6px;font-size:11.5px">'
+    + '<button class="mini" style="' + (byAmt ? '' : 'background:#1c3a2a;border-color:#2e6b48') + '" onclick="tickSetBy(&#39;vol&#39;)">按成交量(手)</button>'
+    + '<button class="mini" style="' + (byAmt ? 'background:#1c3a2a;border-color:#2e6b48' : '') + '" onclick="tickSetBy(&#39;amt&#39;)">按成交额(元)</button>'
+    + '</div>';
+  box.innerHTML = sw + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">'
     + '<div style="display:flex;align-items:center;gap:14px">' + tickPie(st)
     + '<div style="min-width:118px">' + legend + '</div></div>'
     + '<div style="flex:1;min-width:230px;font-size:12px">' + grid + '</div></div>'
@@ -5162,6 +5175,11 @@ function tickRender(){
     + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>';
   const at = $('tickAt');
   if (at) at.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+function tickSetBy(k){
+  TICKSTAT.by = k;
+  try { tickRender(); } catch (e) {}
 }
 
 async function tickRefresh(force){
