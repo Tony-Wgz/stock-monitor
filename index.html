@@ -552,6 +552,13 @@
     <div><h3>经营与公司</h3><div class="kv" id="bizInfo"><span class="dim">—</span></div></div>
     <div><h3>筹码与资金</h3><div class="kv" id="chipInfo"><span class="dim">—</span></div></div>
   </div>
+  <div style="margin-top:16px">
+    <h3>分笔统计 · 大单/小单分布 <em>单笔 ≥500 手算大单 · 按主动买卖分四类</em>
+      <button class="mini" onclick="tickRefresh(true)" style="margin-left:8px">重新统计</button>
+      <span id="tickAt" class="dim" style="font-size:11px;margin-left:6px"></span>
+    </h3>
+    <div id="tickStatBox"><span class="dim">—</span></div>
+  </div>
   <div style="margin-top:16px"><h3>龙虎榜 · 游资识别 <em>席位 → 游资昵称</em></h3><div id="hotMoneyBox"><span class="dim">—</span></div></div>
   <div style="margin-top:16px"><h3>龙虎榜 · 买卖前 5 席位 <em>哪家营业部、买了多少、卖了多少</em></h3><div id="lhbSeatsBox"><span class="dim">—</span></div></div>
   <div style="margin-top:16px"><h3>龙虎榜 · 机构专用席位</h3><div id="seatsBox"><span class="dim">—</span></div></div>
@@ -4987,6 +4994,214 @@ function chipSummary(rows, floatShares){
   return { avg, profit: profit / tot, scr70, scr90, level, close };
 }
 
+/* ---------- 分笔统计（大单/小单分布，2026-12-09） ------------------------
+   需求来自通达信「分时区间统计」：按单笔手数 >=500 手分大单/小单，
+   再按主动买（B）/主动卖（S）分四类，画饼图。
+   数据：腾讯 stock.gtimg.cn 的 detail 接口（HTTPS 可用，返回 JS 变量可跨域）
+     timeline → v_detail_time_<sym> = [日期, "09:25~09:33|..."]
+     data&p=N → v_detail_data_<sym> = [页号, "序号/时间/价格/涨跌/手数/金额/B|S|M|..."]
+   实时：盘中每 30 秒只补最后一页（增量），第一次打开拉全量。
+   ---------------------------------------------------------------------- */
+const TICKSTAT = { code: '', sym: '', date: '', pages: 0, ticks: [], busy: false, timer: null, at: 0, full: false };
+
+function tickScriptVar(url, vname){
+  return new Promise(function(resolve, reject){
+    const s = document.createElement('script');
+    s.charset = 'gbk';
+    let done = false;
+    const timer = setTimeout(function(){ if (!done){ done = true; try{s.remove();}catch(e){} reject(new Error('超时')); } }, 15000);
+    s.onload = function(){
+      if (done) return; done = true; clearTimeout(timer);
+      const v = window[vname];
+      try { s.remove(); } catch (e) {}
+      resolve(v);
+    };
+    s.onerror = function(){
+      if (done) return; done = true; clearTimeout(timer);
+      try { s.remove(); } catch (e) {}
+      reject(new Error('加载失败'));
+    };
+    s.src = url;
+    document.head.appendChild(s);
+  });
+}
+
+function tickParsePage(arr){
+  if (!Array.isArray(arr) || arr.length < 2) return [];
+  const out = [];
+  String(arr[1] || '').split('|').forEach(function(seg){
+    const f = seg.split('/');
+    if (f.length < 7) return;
+    const seq = +f[0];
+    if (!isFinite(seq)) return;
+    out.push({ seq: seq, t: f[1], px: +f[2], vol: +f[4], amt: +f[5], dir: f[6] });
+  });
+  return out;
+}
+
+function tickMerge(list){
+  const map = new Map();
+  TICKSTAT.ticks.forEach(function(x){ map.set(x.seq, x); });
+  list.forEach(function(x){ map.set(x.seq, x); });
+  const arr = Array.from(map.values()).sort(function(a,b){ return a.seq - b.seq; });
+  TICKSTAT.ticks = arr;
+  return arr;
+}
+
+async function tickFetchPage(p){
+  const url = 'https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=' + TICKSTAT.sym + '&p=' + p;
+  const arr = await tickScriptVar(url, 'v_detail_data_' + TICKSTAT.sym);
+  return tickParsePage(arr);
+}
+
+async function tickLoadFull(progress){
+  const url = 'https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=' + TICKSTAT.sym;
+  const tl = await tickScriptVar(url, 'v_detail_time_' + TICKSTAT.sym);
+  if (!Array.isArray(tl) || tl.length < 2) throw new Error('分笔清单格式异常');
+  TICKSTAT.date = String(tl[0]);
+  const ranges = String(tl[1] || '').split('|').filter(Boolean);
+  TICKSTAT.pages = ranges.length;
+  if (!TICKSTAT.pages) throw new Error('今日暂无分笔');
+  TICKSTAT.ticks = [];
+  for (let p = 0; p < TICKSTAT.pages; p++){
+    if (progress) progress(p + 1, TICKSTAT.pages);
+    const list = await tickFetchPage(p);
+    tickMerge(list);
+  }
+  TICKSTAT.full = true;
+  return TICKSTAT.ticks;
+}
+
+async function tickLoadTail(){
+  // 增量：只补最后 2 页（序号会去重）
+  const from = Math.max(0, TICKSTAT.pages - 2);
+  for (let p = from; p < TICKSTAT.pages; p++){
+    try { tickMerge(await tickFetchPage(p)); } catch (e) {}
+  }
+  return TICKSTAT.ticks;
+}
+
+function tickStats(ticks, th){
+  const TH = th || 500;
+  let vol = 0, amt = 0, bigB = 0, bigS = 0, smB = 0, smS = 0, unk = 0, bigCnt = 0, outv = 0, inv = 0;
+  let hi = -Infinity, lo = Infinity, first = null, last = null;
+  ticks.forEach(function(t){
+    if (!isFinite(t.vol) || t.vol <= 0) return;
+    vol += t.vol; amt += (t.amt || 0);
+    const big = t.vol >= TH;
+    if (big) bigCnt++;
+    if (t.dir === 'B'){ big ? bigB += t.vol : smB += t.vol; outv += t.vol; }
+    else if (t.dir === 'S'){ big ? bigS += t.vol : smS += t.vol; inv += t.vol; }
+    else unk += t.vol;
+    if (t.px > hi) hi = t.px;
+    if (t.px < lo) lo = t.px;
+    if (first === null) first = t;
+    last = t;
+  });
+  const pct = v => vol > 0 ? v / vol * 100 : 0;
+  return { vol, amt, bigB, bigS, smB, smS, unk, bigCnt, outv, inv, hi, lo, first, last,
+           n: ticks.length, pBigB: pct(bigB), pBigS: pct(bigS), pSmB: pct(smB),
+           pSmS: pct(smS), pUnk: pct(unk), th: TH };
+}
+
+function tickPie(st){
+  // conic-gradient 饼图：主买大单→主卖大单→主买小单→主卖小单→不明
+  const a = st.pBigB, b = a + st.pBigS, c = b + st.pSmB, d = c + st.pSmS;
+  const g = 'conic-gradient('
+    + '#d03030 0% ' + a.toFixed(2) + '%,'
+    + '#2e9e4f ' + a.toFixed(2) + '% ' + b.toFixed(2) + '%,'
+    + '#e08080 ' + b.toFixed(2) + '% ' + c.toFixed(2) + '%,'
+    + '#7fd09f ' + c.toFixed(2) + '% ' + d.toFixed(2) + '%,'
+    + '#5a5a66 ' + d.toFixed(2) + '% 100%)';
+  return '<div style="width:132px;height:132px;border-radius:50%;background:' + g
+    + ';border:1px solid #2a2a32;flex:0 0 auto"></div>';
+}
+
+function tickRender(){
+  const box = $('tickStatBox');
+  if (!box) return;
+  const st = tickStats(TICKSTAT.ticks);
+  if (!st.n){ box.innerHTML = '<span class="dim">暂无分笔数据</span>'; return; }
+  const volW = v => (v / 1e4).toFixed(0) + '万手';
+  const money = v => Math.abs(v) >= 1e8 ? (v/1e8).toFixed(2) + '亿' : (v/1e4).toFixed(0) + '万';
+  const rows = [
+    ['起始价', st.first ? st.first.px.toFixed(2) : '—'],
+    ['最高价', st.hi.toFixed(2)],
+    ['最低价', st.lo.toFixed(2)],
+    ['截止价', st.last ? st.last.px.toFixed(2) : '—'],
+    ['区间均价', (st.amt / (st.vol * 100) || 0).toFixed(2)],
+    ['总成交量', volW(st.vol)],
+    ['总成交额', money(st.amt)],
+    ['每笔均量', st.n ? (st.vol / st.n).toFixed(0) + '手' : '—'],
+    ['分笔数目', st.n + ' 笔'],
+    ['外盘(主买)', volW(st.outv)],
+    ['内盘(主卖)', volW(st.inv)],
+    ['大单成交', st.bigCnt + ' 笔'],
+  ];
+  const grid = rows.map(function(r){
+    return '<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px solid #1c1c22">'
+      + '<span class="dim">' + r[0] + '</span><b>' + r[1] + '</b></div>';
+  }).join('');
+  const legend = [
+    ['主买大单', st.pBigB, '#d03030'],
+    ['主卖大单', st.pBigS, '#2e9e4f'],
+    ['主买小单', st.pSmB, '#e08080'],
+    ['主卖小单', st.pSmS, '#7fd09f'],
+    ['不明成交', st.pUnk, '#5a5a66'],
+  ].map(function(x){
+    return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'
+      + '<i style="width:10px;height:10px;border-radius:2px;background:' + x[2] + ';display:inline-block"></i>'
+      + '<span class="dim">' + x[0] + '</span><b style="margin-left:auto">' + x[1].toFixed(0) + '%</b></div>';
+  }).join('');
+  box.innerHTML = '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">'
+    + '<div style="display:flex;align-items:center;gap:14px">' + tickPie(st)
+    + '<div style="min-width:118px">' + legend + '</div></div>'
+    + '<div style="flex:1;min-width:230px;font-size:12px">' + grid + '</div></div>'
+    + '<div class="dim" style="font-size:11px;margin-top:6px">'
+    + '大单门限 ' + st.th + ' 手 · 日期 ' + esc(TICKSTAT.date) + ' · 共 ' + TICKSTAT.pages + ' 页分笔'
+    + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>';
+  const at = $('tickAt');
+  if (at) at.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+async function tickRefresh(force){
+  const box = $('tickStatBox');
+  if (!box || !TICKSTAT.code || TICKSTAT.busy) return;
+  TICKSTAT.busy = true;
+  try {
+    if (force || !TICKSTAT.full){
+      box.innerHTML = '<span class="dim">正在拉分笔数据…</span>';
+      await tickLoadFull(function(done, total){
+        if (box) box.innerHTML = '<span class="dim">拉分笔 ' + done + ' / ' + total + ' 页…</span>';
+      });
+    } else {
+      await tickLoadTail();
+    }
+    tickRender();
+  } catch (e) {
+    if (box) box.innerHTML = '<span class="red">分笔统计失败：' + esc(e.message || e) + '</span>';
+  } finally {
+    TICKSTAT.busy = false;
+  }
+}
+
+function tickStart(code){
+  if (TICKSTAT.timer){ clearInterval(TICKSTAT.timer); TICKSTAT.timer = null; }
+  TICKSTAT.code = code;
+  TICKSTAT.sym = (/^(6|9)/.test(code) ? 'sh' : 'sz') + code;
+  TICKSTAT.full = false;
+  TICKSTAT.ticks = [];
+  TICKSTAT.date = '';
+  tickRefresh(true);
+  // 盘中每 30 秒补最后一页；收盘后不再轮询
+  TICKSTAT.timer = setInterval(function(){
+    try {
+      const st = marketState();
+      if (st.k === 'open' || st.k === 'lunch') tickRefresh(false);
+    } catch (e) {}
+  }, 30000);
+}
+
 async function loadDossier(codeArg){
   const raw = (codeArg || $('dossierInput').value || '').trim();
   if (!raw) return;
@@ -4995,6 +5210,7 @@ async function loadDossier(codeArg){
   const code = hit.code;
   currentCode = code;
   $('dossierInput').value = code;
+  try { tickStart(code); } catch (e) {}
   $('dossierName').textContent = '读取中…';
   $('dossierHead').innerHTML = '<span class="dim">正在并行拉取 8 类数据…</span>';
   try {
