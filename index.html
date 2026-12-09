@@ -5287,8 +5287,8 @@ async function pairRun(){
   box.innerHTML = '<span class="dim">拉两只股票的日线…</span>';
   try {
     const [ka, kb] = await Promise.all([
-      kline(/^(6|9)/.test(ia) ? 'sh' + ia : 'sz' + ia, 101, 600),
-      kline(/^(6|9)/.test(ib) ? 'sh' + ib : 'sz' + ib, 101, 600)
+      kline(/^(6|9)/.test(ia) ? 'sh' + ia : 'sz' + ia, 101, 1500),
+      kline(/^(6|9)/.test(ib) ? 'sh' + ib : 'sz' + ib, 101, 1500)
     ]);
     const ra = pairCloses(ka), rb = pairCloses(kb);
     const rows = pairAlign(ra, rb);
@@ -5391,7 +5391,12 @@ async function pairRun(){
       + '<div>配对轮换 <b style="color:' + (ann(nav1) >= 0 ? '#e06060' : '#3ecf6a') + '">'
       + ann(nav1).toFixed(2) + '%</b>/年</div>'
       + '<div>两只各半 <b>' + ann(nav2).toFixed(2) + '%</b>/年</div>'
-      + '<div class="dim" style="font-size:11px">超额 <b>' + (ann(nav1) - ann(nav2)).toFixed(2) + '%</b> · 换手 ' + sw + ' 次</div>'
+      + '<div class="dim" style="font-size:11px">超额 <b>' + (ann(nav1) - ann(nav2)).toFixed(2) + '%</b> · 换手 ' + sw + ' 次 · 样本 ' + (yrs).toFixed(1) + ' 年</div>'
+      + (sw < 10 ? '<div style="color:#e0a030;font-size:11px;margin-top:3px">'
+          + '⚠ 换手只有 ' + sw + ' 次 —— 这两只票的价差很少越过 ±1 个标准差，'
+          + '等于"一直拿着某一只"，这个回测数字<b>不代表轮换能力</b>，只是那只票本身的涨幅。</div>' : '')
+      + (yrs < 3 ? '<div style="color:#e0a030;font-size:11px;margin-top:3px">'
+          + '⚠ 样本只有 ' + yrs.toFixed(1) + ' 年，太短，回测数字不可信。</div>' : '')
       + '</div>'
       + '<div style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;background:#12141a;border:1px solid #23252e">'
       + '<div class="dim" style="font-size:11px">提醒</div>'
