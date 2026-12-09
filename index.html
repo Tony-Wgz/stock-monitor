@@ -5054,9 +5054,10 @@ async function tickFetchPage(p){
   return tickParsePage(arr);
 }
 
-async function tickLoadFull(progress){
+async function tickLoadFull(progress, stale){
   const url = 'https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=' + TICKSTAT.sym;
   const tl = await tickScriptVar(url, 'v_detail_time_' + TICKSTAT.sym);
+  if (stale && stale()) return [];
   if (!Array.isArray(tl) || tl.length < 2) throw new Error('分笔清单格式异常');
   TICKSTAT.date = String(tl[0]);
   const ranges = String(tl[1] || '').split('|').filter(Boolean);
@@ -5064,8 +5065,12 @@ async function tickLoadFull(progress){
   if (!TICKSTAT.pages) throw new Error('今日暂无分笔');
   TICKSTAT.ticks = [];
   for (let p = 0; p < TICKSTAT.pages; p++){
+    if (stale && stale()) return [];
     if (progress) progress(p + 1, TICKSTAT.pages);
     const list = await tickFetchPage(p);
+    if (p === 0 && !list.length){
+      throw new Error('第 1 页解析出 0 笔（脚本可能未执行，变量名 ' + ('v_detail_data_' + TICKSTAT.sym) + '）');
+    }
     tickMerge(list);
   }
   TICKSTAT.full = true;
@@ -5184,22 +5189,29 @@ function tickSetBy(k){
 
 async function tickRefresh(force){
   const box = $('tickStatBox');
-  if (!box || !TICKSTAT.code || TICKSTAT.busy) return;
+  if (!box || !TICKSTAT.code) return;
+  /* 2026-12-09：加代次守卫。
+     起因：切股票时上一只还在拉分笔，新股票把 ticks 清空，
+           旧任务结束时又渲染了一次 → 页面显示「暂无分笔数据」。
+     现在每次刷新领一个号，异步循环里每一步都检查自己是否已经过期。 */
+  const g = (TICKSTAT.gen = (TICKSTAT.gen || 0) + 1);
+  const stale = function(){ return g !== TICKSTAT.gen; };
   TICKSTAT.busy = true;
   try {
     if (force || !TICKSTAT.full){
       box.innerHTML = '<span class="dim">正在拉分笔数据…</span>';
       await tickLoadFull(function(done, total){
-        if (box) box.innerHTML = '<span class="dim">拉分笔 ' + done + ' / ' + total + ' 页…</span>';
-      });
+        if (!stale() && box) box.innerHTML = '<span class="dim">拉分笔 ' + done + ' / ' + total + ' 页…</span>';
+      }, stale);
     } else {
       await tickLoadTail();
     }
+    if (stale()) return;
     tickRender();
   } catch (e) {
-    if (box) box.innerHTML = '<span class="red">分笔统计失败：' + esc(e.message || e) + '</span>';
+    if (!stale() && box) box.innerHTML = '<span class="red">分笔统计失败：' + esc(e.message || e) + '</span>';
   } finally {
-    TICKSTAT.busy = false;
+    if (!stale()) TICKSTAT.busy = false;
   }
 }
 
@@ -5210,6 +5222,7 @@ function tickStart(code){
   TICKSTAT.full = false;
   TICKSTAT.ticks = [];
   TICKSTAT.date = '';
+  TICKSTAT.pages = 0;
   tickRefresh(true);
   // 盘中每 30 秒补最后一页；收盘后不再轮询
   TICKSTAT.timer = setInterval(function(){
