@@ -5286,10 +5286,18 @@ async function pairRun(){
   PAIRD.busy = true;
   box.innerHTML = '<span class="dim">拉两只股票的日线…</span>';
   try {
-    const [ka, kb] = await Promise.all([
-      kline(/^(6|9)/.test(ia) ? 'sh' + ia : 'sz' + ia, 101, 1500),
-      kline(/^(6|9)/.test(ib) ? 'sh' + ib : 'sz' + ib, 101, 1500)
-    ]);
+    /* 2026-12-09：配对回测要长样本，但腾讯日 K 上限约 640 根（只能回 2.4 年），
+       新浪能到 2500 根。所以这里优先走新浪，失败再退回 kline()。 */
+    const symA = /^(6|9)/.test(ia) ? 'sh' + ia : 'sz' + ia;
+    const symB = /^(6|9)/.test(ib) ? 'sh' + ib : 'sz' + ib;
+    const getLong = async function(sym){
+      try {
+        const k = await klineSina(sym, 1500);
+        if (k && k.rows && k.rows.length > 300) return k;
+      } catch (e) {}
+      return await kline(sym, 101, 640);
+    };
+    const [ka, kb] = await Promise.all([getLong(symA), getLong(symB)]);
     const ra = pairCloses(ka), rb = pairCloses(kb);
     const rows = pairAlign(ra, rb);
     if (rows.length < 160){ box.innerHTML = '<span class="red">两只票的共同交易日不足 160 天</span>'; return; }
