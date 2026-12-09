@@ -569,7 +569,7 @@
     </div>
     <div id="pairBox" class="hint">
       协整配对（聚宽 post/11593 的框架）：把两只票的价差做 120 日标准化，
-      z &gt; 1 说明 A 相对 B 太贵 → 换到 B；z &lt; −1 反过来；中间各持一半。<br>
+      z &gt; 1 说明 B 相对 A 太贵 → 换到 A；z &lt; −1 反过来；中间各持一半。<br>
       <span style="color:#7ee0b0">Lab156 实测：随机 30 组配对，21 组跑赢「两只各持一半」，
       超额中位 <b>+5.96%/年</b>（含双边 0.2% 成本）；原文伊利/招行那对超额 +6.63%。</span><br>
       <span style="color:#e0a030">⚠ 它始终满仓一只（不是对冲），回撤可达 −74%；30 组里有 9 组是负的
@@ -5327,7 +5327,7 @@ async function pairRun(){
     const sm = win.reduce(function(x,y){return x+y;},0)/WIN;
     const sd = Math.sqrt(win.reduce(function(x,y){return x + (y-sm)*(y-sm);},0)/WIN);
     const z = sd > 0 ? (spread[n-1]-sm)/sd : 0;
-    const hold = z > 1 ? 'B' : (z < -1 ? 'A' : 'even');
+    const hold = z > 1 ? 'A' : (z < -1 ? 'B' : 'even');
     /* 2026-12-09：加相关性。配对轮换赚的是「价差回归」，
        两只票不同步时价差会单边拉开，轮换就变成来回打脸。
        实测 000703 vs 002497 相关性只有 +0.27，超额 −5.12%。 */
@@ -5358,10 +5358,13 @@ async function pairRun(){
       if (s0 <= 0) continue;
       const zz = (spread[i]-m0)/s0;
       let nx;
-      if (zz > 1) nx = 2;
-      else if (zz < -1) nx = 1;
-      else if (st === 2 && zz <= 0) nx = 3;
-      else if (st === 1 && zz >= 0) nx = 3;
+      /* 2026-12-09 修正：方向原来是反的。
+         价差 = ln(B) − β·ln(A)，z>0 表示 B 相对 A 贵 → 应该持 A。
+         原代码写成 z>1 → 持 B，等于在做"追贵杀便宜"，回测数字全是反的。 */
+      if (zz > 1) nx = 1;
+      else if (zz < -1) nx = 2;
+      else if (st === 1 && zz <= 0) nx = 3;
+      else if (st === 2 && zz >= 0) nx = 3;
       else nx = st;
       const ch = (nx !== st);
       if (ch) sw++;
