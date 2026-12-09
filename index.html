@@ -5183,7 +5183,7 @@ function tickRender(){
     + '<div style="flex:1;min-width:230px;font-size:12px">' + grid + '</div></div>'
     + '<div class="dim" style="font-size:11px;margin-top:6px">'
     + '大单门限 ' + st.th + ' 手 · 日期 ' + esc(TICKSTAT.date) + ' · 共 ' + TICKSTAT.pages + ' 页分笔'
-    + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>' + dbg;
+    + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>';
   const at = $('tickAt');
   if (at) at.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 }
