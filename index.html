@@ -5310,6 +5310,22 @@ async function pairRun(){
     const sd = Math.sqrt(win.reduce(function(x,y){return x + (y-sm)*(y-sm);},0)/WIN);
     const z = sd > 0 ? (spread[n-1]-sm)/sd : 0;
     const hold = z > 1 ? 'B' : (z < -1 ? 'A' : 'even');
+    /* 2026-12-09：加相关性。配对轮换赚的是「价差回归」，
+       两只票不同步时价差会单边拉开，轮换就变成来回打脸。
+       实测 000703 vs 002497 相关性只有 +0.27，超额 −5.12%。 */
+    let corr = 0;
+    (function(){
+      const ra = [], rb = [];
+      for (let i = 1; i < n; i++){ ra.push(A[i]/A[i-1]-1); rb.push(B[i]/B[i-1]-1); }
+      const m1 = ra.reduce(function(x,y){return x+y;},0)/ra.length;
+      const m2 = rb.reduce(function(x,y){return x+y;},0)/rb.length;
+      let c = 0, v1 = 0, v2 = 0;
+      for (let i = 0; i < ra.length; i++){
+        c += (ra[i]-m1)*(rb[i]-m2); v1 += (ra[i]-m1)**2; v2 += (rb[i]-m2)**2;
+      }
+      corr = (v1 > 0 && v2 > 0) ? c/Math.sqrt(v1*v2) : 0;
+    })();
+    const lowCorr = corr < 0.5;
     const holdTxt = hold === 'B' ? ('持 B（' + esc(ib) + '）')
                   : (hold === 'A' ? ('持 A（' + esc(ia) + '）') : '各持一半');
 
@@ -5346,8 +5362,15 @@ async function pairRun(){
       + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:baseline">'
       + '<b style="color:' + (hold === 'even' ? '#8a8a94' : '#7ee0b0') + ';font-size:14px">当前：' + holdTxt + '</b>'
       + '<span class="dim">z = ' + z.toFixed(2) + '（|z|&gt;1 才切换）</span>'
-      + '<span class="dim">回归比例 ' + ratio.toFixed(3) + '（B = 比例 × A + 价差）</span>'
+      + '<span class="dim">回归比例 ' + ratio.toFixed(3) + '</span>'
+      + '<span style="color:' + (lowCorr ? '#e0a030' : '#7ee0b0') + '">相关性 ' + corr.toFixed(2)
+      + (lowCorr ? '（偏低）' : '（合适）') + '</span>'
       + '</div>'
+      + (lowCorr ? '<div style="margin-top:5px;padding:6px 9px;border-radius:6px;background:rgba(224,160,48,.12);'
+          + 'border:1px solid rgba(224,160,48,.4);font-size:11.5px;color:#e0a030">'
+          + '⚠ <b>这两只票相关性只有 ' + corr.toFixed(2) + '，不适合做配对</b>：配对轮换赚的是「价差来回回归」，'
+          + '两只票不同步时价差会单边拉开，轮换反而来回打脸。建议选<b>同行业、同涨同跌</b>的两只'
+          + '（银行对银行、白酒对白酒、同一个产业链上下游）。</div>' : '')
       + '<div class="dim" style="font-size:11.5px;margin-top:4px">'
       + '用的是最近 ' + WIN + ' 个交易日的价差均值与标准差；样本 ' + n + ' 天。'
       + '</div></div>'
