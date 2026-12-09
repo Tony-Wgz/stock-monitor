@@ -5108,6 +5108,8 @@ function tickStats(ticks, th){
   const pct = v => vol > 0 ? v / vol * 100 : 0;
   const apct = v => amt > 0 ? v / amt * 100 : 0;
   return { vol, amt, bigB, bigS, smB, smS, unk, bigCnt, outv, inv, hi, lo, first, last,
+           n: ticks.length,          /* 2026-12-09 补回：上次加成交额口径时漏了这个字段，
+                                       导致 有效笔数=undefined → 页面判定为"暂无数据" */
            aB, aS, aSmB, aSmS, aUnk,
            pBigB: pct(bigB), pBigS: pct(bigS), pSmB: pct(smB), pSmS: pct(smS), pUnk: pct(unk),
            aPBigB: apct(aB), aPBigS: apct(aS), aPSmB: apct(aSmB), aPSmS: apct(aSmS), aPUnk: apct(aUnk),
