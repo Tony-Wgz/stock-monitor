@@ -242,6 +242,17 @@
   <div class="dist" id="distWrap"></div>
   <div id="ma60BoxTop"></div>
   <div class="col-title" style="margin-top:16px">
+    <span>情绪周期 <em>涨停/跌停家数 → 冰点探测</em></span>
+    <span class="meta"><button onclick="scanSentiment()">刷新</button></span>
+  </div>
+  <div id="sentiBox" class="hint">
+    口径来自一份复盘技能文档，<b style="color:#7ee0b0">但实测用法要反过来</b>——
+    文档把「回暖期」当好时候，实际统计里最好的是<b>冰点期</b>。<br>
+    <span class="dim">Lab155（2010–2026，4105 个交易日，全市场涨跌停家数）：
+    冰点期（跌停&gt;30 且 涨停&lt;30）共 157 次，上证未来 5 日中位 <b>+0.95%</b>、胜率 <b>63%</b>；
+    而「回暖期」只有 +0.08%、胜率 52%，基本等于没信号。基准是 +0.13%/51%。</span>
+  </div>
+  <div class="col-title" style="margin-top:16px">
     <span>超跌观察池 <em>破MA20 + 5日跌≥8% + RSI6&lt;18 + 距MA20≤−6%</em></span>
     <span class="meta"><button onclick="scanOversold()">扫描超跌池</button></span>
   </div>
@@ -1803,6 +1814,66 @@ function osBand(r5){
   if (r5 <= -12) return { t: '深跌', c: '#d05050' };
   if (r5 <= -8) return { t: '超跌', c: '#e0a030' };
   return null;
+}
+
+/* ---------- 情绪周期（2026-12-09） ----------------------------------------
+   来源：一份复盘技能文档的附录（冰点/回暖/亢奋/退潮 的涨跌停家数阈值）。
+   Lab155 实测（2010–2026，4105 个交易日）后修正了用法：
+     冰点（跌停>30 且 涨停<30）：n=157 · 上证未来5日中位 +0.95% · 胜率 63%  ← 最好
+     退潮（跌停>20）           ：n=409 · +0.45% · 57%
+     回暖（跌停<10 且 涨停>40） ：n=717 · +0.08% · 52%   ← 文档以为这是好时候
+     亢奋（跌停<5 且 涨停>80）  ：n=204 · +0.13% · 52%
+     其它                      ：n=2599 · +0.05% · 51%
+   全样本基准：+0.13% / 51%
+   ---------------------------------------------------------------------- */
+const SENTI = { busy: false, state: null };
+
+function classifySenti(zt, dt){
+  if (dt > 30 && zt < 30) return 'ice';
+  if (dt < 5 && zt > 80) return 'hot';
+  if (dt < 10 && zt > 40) return 'warm';
+  if (dt > 20) return 'ebb';
+  return 'none';
+}
+
+async function scanSentiment(){
+  const box = $('sentiBox');
+  if (!box || SENTI.busy) return;
+  SENTI.busy = true;
+  box.innerHTML = '<span class="dim">统计涨跌停家数…</span>';
+  try {
+    const snap = await marketSnapshot(false);
+    let zt = 0, dt = 0, st = 0;
+    (snap || []).forEach(function(r){
+      if (!r || r.pct == null) return;
+      const p = +r.pct;
+      const isSTnm = (typeof isST === 'function') && isST(r.name);
+      const lim = isSTnm ? 4.9 : (/^(300|301|688)/.test(r.code) ? 19.4 : 9.8);
+      if (p >= lim) zt++;
+      else if (p <= -lim) dt++;
+    });
+    const k = classifySenti(zt, dt);
+    const META = {
+      ice:  { name: '冰点', c: '#7ee0b0', hist: '未来5日中位 +0.95%、胜率 63%（157 次）', tip: '历史统计上这是超跌池最该关注的时点' },
+      ebb:  { name: '退潮', c: '#c8a0e0', hist: '未来5日中位 +0.45%、胜率 57%（409 次）', tip: '跌停仍多，等它进一步恶化到冰点' },
+      warm: { name: '回暖', c: '#e0a030', hist: '未来5日中位 +0.08%、胜率 52%（717 次）', tip: '文档以为这是好时候，实测基本等于没信号' },
+      hot:  { name: '亢奋', c: '#e06060', hist: '未来5日中位 +0.13%、胜率 52%（204 次）', tip: '涨停多但次日没有超额——热闹不等于能赚' },
+      none: { name: '中性', c: '#8a8a94', hist: '未来5日中位 +0.05%、胜率 51%（2599 次）', tip: '没有明显信号，按池子自己的条件走' }
+    }[k];
+    SENTI.state = k;
+    box.innerHTML = '<div style="padding:8px 12px;border-radius:8px;background:#12141a;'
+      + 'border:1px solid #23252e;display:flex;gap:16px;flex-wrap:wrap;align-items:baseline">'
+      + '<b style="color:' + META.c + ';font-size:14px">情绪周期：' + META.name + '</b>'
+      + '<span class="dim">涨停 <b style="color:#e06060">' + zt + '</b> 家 · 跌停 <b style="color:#3ecf6a">'
+      + dt + '</b> 家</span>'
+      + '<span class="dim" style="font-size:11.5px">' + META.hist + '</span></div>'
+      + '<div class="dim" style="font-size:11.5px;margin-top:4px">' + META.tip
+      + '　<b>注意：这个指标是「描述当下」，不是预测明天</b>，冰点之所以有效是因为它对应恐慌出清。</div>';
+  } catch (e) {
+    box.innerHTML = '<span style="color:#d05050">统计失败：' + esc(e.message || e) + '</span>';
+  } finally {
+    SENTI.busy = false;
+  }
 }
 
 /* ---------- 高股息池（聚宽 post/10730 的核心，2026-12-08） ---------------
@@ -11183,6 +11254,8 @@ function showTab(key){
     try { if (!ETF_MOM.rows.length && !ETF_MOM.busy) scanEtfMomentum(); } catch (e) {}
     /* 高股息池：分红表 63KB，进页面时拉一次 */
     try { if (!DIVPOOL.rows.length && !DIVPOOL.busy) scanDividend(); } catch (e) {}
+    /* 情绪周期：用同一份快照算，零额外请求 */
+    try { if (!SENTI.state && !SENTI.busy) scanSentiment(); } catch (e) {}
   }
   if (key === 'pre' && !FSTATE.pre) refreshPreMarket();
   if (key === 'cb' && !CB.state.rows.length) runCB();
