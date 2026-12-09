@@ -5134,7 +5134,11 @@ function tickRender(){
   const box = $('tickStatBox');
   if (!box) return;
   const st = tickStats(TICKSTAT.ticks);
-  if (!st.n){ box.innerHTML = '<span class="dim">暂无分笔数据</span>'; return; }
+  const dbg = '<div class="dim" style="font-size:11px;margin-top:4px">'
+    + '调试：sym=' + esc(TICKSTAT.sym) + ' · 清单页数=' + TICKSTAT.pages
+    + ' · 原始笔数=' + TICKSTAT.ticks.length + ' · 有效笔数=' + st.n
+    + ' · 版本=2026-12-09b</div>';
+  if (!st.n){ box.innerHTML = '<span class="dim">暂无分笔数据</span>' + dbg; return; }
   const volW = v => (v / 1e4).toFixed(0) + '万手';
   const money = v => Math.abs(v) >= 1e8 ? (v/1e8).toFixed(2) + '亿' : (v/1e4).toFixed(0) + '万';
   const rows = [
@@ -5177,7 +5181,7 @@ function tickRender(){
     + '<div style="flex:1;min-width:230px;font-size:12px">' + grid + '</div></div>'
     + '<div class="dim" style="font-size:11px;margin-top:6px">'
     + '大单门限 ' + st.th + ' 手 · 日期 ' + esc(TICKSTAT.date) + ' · 共 ' + TICKSTAT.pages + ' 页分笔'
-    + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>';
+    + (TICKSTAT.full ? '（已全量）' : '（增量）') + '</div>' + dbg;
   const at = $('tickAt');
   if (at) at.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 }
@@ -5209,7 +5213,9 @@ async function tickRefresh(force){
     if (stale()) return;
     tickRender();
   } catch (e) {
-    if (!stale() && box) box.innerHTML = '<span class="red">分笔统计失败：' + esc(e.message || e) + '</span>';
+    if (!stale() && box) box.innerHTML = '<span class="red">分笔统计失败：' + esc(e.message || e) + '</span>'
+      + '<div class="dim" style="font-size:11px;margin-top:4px">调试：sym=' + esc(TICKSTAT.sym)
+      + ' · 页数=' + TICKSTAT.pages + ' · 笔数=' + TICKSTAT.ticks.length + ' · 版本=2026-12-09b</div>';
   } finally {
     if (!stale()) TICKSTAT.busy = false;
   }
