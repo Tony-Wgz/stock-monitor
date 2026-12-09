@@ -559,6 +559,23 @@
     </h3>
     <div id="tickStatBox"><span class="dim">—</span></div>
   </div>
+  <div style="margin-top:16px">
+    <h3>配对轮换 <em>两只股票，z-score 决定拿哪只</em></h3>
+    <div class="watch-bar" style="margin-bottom:6px">
+      <input id="pairA" placeholder="股票A 如 600887" style="width:130px">
+      <input id="pairB" placeholder="股票B 如 600036" style="width:130px">
+      <button class="primary" onclick="pairRun()">计算</button>
+      <span id="pairAt" class="dim" style="font-size:11px"></span>
+    </div>
+    <div id="pairBox" class="hint">
+      协整配对（聚宽 post/11593 的框架）：把两只票的价差做 120 日标准化，
+      z &gt; 1 说明 A 相对 B 太贵 → 换到 B；z &lt; −1 反过来；中间各持一半。<br>
+      <span style="color:#7ee0b0">Lab156 实测：随机 30 组配对，21 组跑赢「两只各持一半」，
+      超额中位 <b>+5.96%/年</b>（含双边 0.2% 成本）；原文伊利/招行那对超额 +6.63%。</span><br>
+      <span style="color:#e0a030">⚠ 它始终满仓一只（不是对冲），回撤可达 −74%；30 组里有 9 组是负的
+      —— 选错配对会亏。选两只<b>同涨同跌</b>的票才有意义。</span>
+    </div>
+  </div>
   <div style="margin-top:16px"><h3>龙虎榜 · 游资识别 <em>席位 → 游资昵称</em></h3><div id="hotMoneyBox"><span class="dim">—</span></div></div>
   <div style="margin-top:16px"><h3>龙虎榜 · 买卖前 5 席位 <em>哪家营业部、买了多少、卖了多少</em></h3><div id="lhbSeatsBox"><span class="dim">—</span></div></div>
   <div style="margin-top:16px"><h3>龙虎榜 · 机构专用席位</h3><div id="seatsBox"><span class="dim">—</span></div></div>
@@ -5241,6 +5258,122 @@ function tickStart(code){
   }, 30000);
 }
 
+/* ---------- 配对轮换（协整框架，2026-12-09） ----------------------------
+   来源：聚宽 post/11593（搬砖策略）。原文写死比例 1.0，只适合价位相近的票；
+         这里改成「120 日回归出比例」，并显示出来。
+   Lab156：随机 30 组配对，21 组跑赢两只等权，超额中位 +5.96%/年（含成本）。
+   ---------------------------------------------------------------------- */
+const PAIRD = { busy: false, at: 0 };
+
+function pairCloses(k){
+  return (k.rows || []).filter(function(x){ return +x.c > 0; })
+    .map(function(x){ return { d: String(x.d || x.t), c: +x.c }; });
+}
+
+function pairAlign(ra, rb){
+  const mb = new Map(rb.map(function(x){ return [x.d, x.c]; }));
+  const out = [];
+  ra.forEach(function(x){ if (mb.has(x.d)) out.push({ d: x.d, a: x.c, b: mb.get(x.d) }); });
+  return out;
+}
+
+async function pairRun(){
+  const box = $('pairBox');
+  if (!box || PAIRD.busy) return;
+  const ia = ($('pairA').value || '').trim();
+  const ib = ($('pairB').value || '').trim();
+  if (!ia || !ib){ box.innerHTML = '<span class="red">两个代码都要填</span>'; return; }
+  PAIRD.busy = true;
+  box.innerHTML = '<span class="dim">拉两只股票的日线…</span>';
+  try {
+    const [ka, kb] = await Promise.all([
+      kline(/^(6|9)/.test(ia) ? 'sh' + ia : 'sz' + ia, 101, 600),
+      kline(/^(6|9)/.test(ib) ? 'sh' + ib : 'sz' + ib, 101, 600)
+    ]);
+    const ra = pairCloses(ka), rb = pairCloses(kb);
+    const rows = pairAlign(ra, rb);
+    if (rows.length < 160){ box.innerHTML = '<span class="red">两只票的共同交易日不足 160 天</span>'; return; }
+    const WIN = 120;
+    const n = rows.length;
+    const A = rows.map(function(x){ return x.a; });
+    const B = rows.map(function(x){ return x.b; });
+    // 120 日回归出比例 ratio = cov(B,A)/var(A)
+    const wa = A.slice(n - WIN), wb = B.slice(n - WIN);
+    const ma = wa.reduce(function(x,y){return x+y;},0)/WIN;
+    const mb2 = wb.reduce(function(x,y){return x+y;},0)/WIN;
+    let num = 0, den = 0;
+    for (let i = 0; i < WIN; i++){ num += (wa[i]-ma)*(wb[i]-mb2); den += (wa[i]-ma)*(wa[i]-ma); }
+    const ratio = den > 0 ? num/den : 1;
+    const spread = rows.map(function(x){ return x.b - ratio*x.a; });
+    const win = spread.slice(n - WIN);
+    const sm = win.reduce(function(x,y){return x+y;},0)/WIN;
+    const sd = Math.sqrt(win.reduce(function(x,y){return x + (y-sm)*(y-sm);},0)/WIN);
+    const z = sd > 0 ? (spread[n-1]-sm)/sd : 0;
+    const hold = z > 1 ? 'B' : (z < -1 ? 'A' : 'even');
+    const holdTxt = hold === 'B' ? ('持 B（' + esc(ib) + '）')
+                  : (hold === 'A' ? ('持 A（' + esc(ia) + '）') : '各持一半');
+
+    // 简易回测：逐日按 z 切换（含双边 0.2% 成本）
+    let nav1 = 1, nav2 = 1, st = null, sw = 0;
+    const eqA = A[WIN] / A[WIN], eqB = B[WIN] / B[WIN];
+    let ea = 1, eb = 1;
+    for (let i = WIN; i < n - 1; i++){
+      const w = spread.slice(i-WIN+1, i+1);
+      const m0 = w.reduce(function(x,y){return x+y;},0)/WIN;
+      const s0 = Math.sqrt(w.reduce(function(x,y){return x + (y-m0)*(y-m0);},0)/WIN);
+      if (s0 <= 0) continue;
+      const zz = (spread[i]-m0)/s0;
+      let nx;
+      if (zz > 1) nx = 2;
+      else if (zz < -1) nx = 1;
+      else if (st === 2 && zz <= 0) nx = 3;
+      else if (st === 1 && zz >= 0) nx = 3;
+      else nx = st;
+      const ch = (nx !== st);
+      if (ch) sw++;
+      st = nx;
+      const r1 = A[i+1]/A[i] - 1, r2 = B[i+1]/B[i] - 1;
+      const ret = st === 1 ? r1 : (st === 2 ? r2 : (st === 3 ? 0.5*r1+0.5*r2 : 0));
+      nav1 = nav1 * (1 + ret) * (ch ? 0.998 : 1);
+      ea = A[i+1]/A[WIN]; eb = B[i+1]/B[WIN];
+    }
+    nav2 = 0.5*ea + 0.5*eb;
+    const yrs = (n - 1 - WIN) / 244;
+    const ann = function(v){ return yrs > 0 && v > 0 ? (Math.pow(v, 1/yrs) - 1) * 100 : 0; };
+
+    PAIRD.at = Date.now();
+    box.innerHTML = '<div style="padding:8px 12px;border-radius:8px;background:#12141a;border:1px solid #23252e">'
+      + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:baseline">'
+      + '<b style="color:' + (hold === 'even' ? '#8a8a94' : '#7ee0b0') + ';font-size:14px">当前：' + holdTxt + '</b>'
+      + '<span class="dim">z = ' + z.toFixed(2) + '（|z|&gt;1 才切换）</span>'
+      + '<span class="dim">回归比例 ' + ratio.toFixed(3) + '（B = 比例 × A + 价差）</span>'
+      + '</div>'
+      + '<div class="dim" style="font-size:11.5px;margin-top:4px">'
+      + '用的是最近 ' + WIN + ' 个交易日的价差均值与标准差；样本 ' + n + ' 天。'
+      + '</div></div>'
+      + '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px">'
+      + '<div style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;background:#12141a;border:1px solid #23252e">'
+      + '<div class="dim" style="font-size:11px">这对组合的回测（含双边 0.2%）</div>'
+      + '<div>配对轮换 <b style="color:' + (ann(nav1) >= 0 ? '#e06060' : '#3ecf6a') + '">'
+      + ann(nav1).toFixed(2) + '%</b>/年</div>'
+      + '<div>两只各半 <b>' + ann(nav2).toFixed(2) + '%</b>/年</div>'
+      + '<div class="dim" style="font-size:11px">超额 <b>' + (ann(nav1) - ann(nav2)).toFixed(2) + '%</b> · 换手 ' + sw + ' 次</div>'
+      + '</div>'
+      + '<div style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;background:#12141a;border:1px solid #23252e">'
+      + '<div class="dim" style="font-size:11px">提醒</div>'
+      + '<div style="font-size:11.5px;line-height:1.6">上面这个回测只是<b>这一段样本</b>，'
+      + '不代表这对票以后有效。配对轮换的历史胜率是「30 组里 21 组」——'
+      + '<b>选错配对会亏</b>，且它满仓一只，不是对冲。</div>'
+      + '</div></div>';
+    const at = $('pairAt');
+    if (at) at.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  } catch (e) {
+    box.innerHTML = '<span class="red">计算失败：' + esc(e.message || e) + '</span>';
+  } finally {
+    PAIRD.busy = false;
+  }
+}
+
 async function loadDossier(codeArg){
   const raw = (codeArg || $('dossierInput').value || '').trim();
   if (!raw) return;
@@ -5250,6 +5383,7 @@ async function loadDossier(codeArg){
   currentCode = code;
   $('dossierInput').value = code;
   try { tickStart(code); } catch (e) {}
+  try { const pa = $('pairA'); if (pa && !pa.value) pa.value = code; } catch (e) {}
   $('dossierName').textContent = '读取中…';
   $('dossierHead').innerHTML = '<span class="dim">正在并行拉取 8 类数据…</span>';
   try {
