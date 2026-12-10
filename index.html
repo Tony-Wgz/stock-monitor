@@ -2166,9 +2166,29 @@ async function scanEtfMomentum(){
         + (r.amt != null ? (r.amt / 1e8).toFixed(2) + '亿' : '—') + '</td>'
         + '<td><b>' + r.score.toFixed(2) + '</b></td></tr>';
     }).join('');
+    /* 2026-12-10：试过"打分≤0 就空仓"这道闸——**回测否决了它**：
+         原逻辑（永远持第一名）+31.55%/年、空仓 0 天
+         加闸门（打分>0 且 R²≥0.3）+23.30%/年、空仓 176 天
+         少赚 8pp/年，因为"全都没趋势"时"最不差"的那只通常还在涨，空仓=错过。
+       所以结论仍然是"持第一名"，但把两个风险点提示出来，不替代判断：
+         ① 四只都在走弱 → 轮动的期望收益本来就低
+         ② 第一名成交额太薄 → 进出有冲击成本（45000 万以下标黄） */
+    const allWeak = head.score <= 0;
+    const thin = (head.amt != null && head.amt < 1e8);
+    const warn = (allWeak || thin)
+      ? '<div style="margin:4px 0 6px;padding:6px 9px;border-radius:6px;font-size:11.5px;line-height:1.7;'
+        + 'background:rgba(224,160,48,.10);border:1px solid rgba(224,160,48,.38);color:#e0a030">'
+        + (allWeak ? '⚠ <b>四只动量全部走弱</b>（最高打分 ' + head.score.toFixed(2)
+            + '）——这种时候轮动的期望收益很低，"持第一名"只是相对不差，不是好机会。<br>' : '')
+        + (thin ? '⚠ <b>' + esc(head.name) + ' 成交额仅 ' + (head.amt/1e8).toFixed(2)
+            + ' 亿</b>——进出会有冲击成本，仓位大时这点收益可能被滑点吃掉。' : '')
+        + '</div>'
+      : '';
     box.innerHTML = '<div style="margin-bottom:6px">当前应持有 <b style="color:#7ee0b0">'
       + esc(head.name) + '</b> <span class="dim">（打分 ' + head.score.toFixed(2)
       + '，25日 ' + (head.chg25>=0?'+':'') + head.chg25.toFixed(2) + '%，拟合度 ' + head.r2.toFixed(2) + '）</span></div>'
+      + warn;
+
       + '<div class="tbl-wrap"><table><thead><tr>'
       + '<th class="l">标的</th><th class="l">类型</th><th>现价</th><th>今日</th>'
       + '<th>25日</th><th>R²</th><th>成交额</th><th>打分</th></tr></thead><tbody>' + body + '</tbody></table></div>'
