@@ -241,6 +241,7 @@
   <div style="font-size:12px;color:#9a9a9a;margin:14px 0 2px">涨跌分布（全市场，按涨跌幅分桶）</div>
   <div class="dist" id="distWrap"></div>
   <div id="ma60BoxTop"></div>
+  <div id="rule4Box"></div>
   <div class="col-title" style="margin-top:16px">
     <span>情绪周期 <em>涨停/跌停家数 → 冰点探测</em></span>
     <span class="meta"><button onclick="scanSentiment()">刷新</button></span>
@@ -7395,6 +7396,117 @@ function drawEtfScaleChart(pts){
 }
 
 /* ================================================================
+   规则④择时：突破 MA120 + 创 20 日新高（来自《规则交易法》寻我）
+   ----------------------------------------------------------------
+   Lab164 实测（日线，信号次日开盘成交，含 0.05% 成本）：
+                  规则① 只突破均线      规则④ 突破+创新高
+     上证      +6.23% / 回撤-43.9%     +6.09% / -40.3%   胜率27%→37%
+     沪深300   +13.00% / -34.5%       +15.09% / -30.0%  胜率31%→40% · 91笔→25笔
+     510300    +2.98% / -40.6%        +7.60% / -23.7%   胜率32%→44% · 76笔→18笔
+   参数敏感性：N=10~30 都在同一水平，N≥40 崩溃（条件太严，一年做不了几次）。
+   本质：不是加收益，是**过滤假突破** —— 交易少 3/4，Calmar 反而更高。
+   ================================================================ */
+const RULE4 = { ok: null, err: '', idx: 'sh000300', idxName: '沪深300',
+                hold: null, since: '', days: 0, ma: null, hi: null, close: null,
+                cnt: 0, lastDate: '' };
+
+async function refreshRule4(){
+  const box = $('rule4Box');
+  if (!box) return;
+  try {
+    const k = await kline(RULE4.idx, 101, 400);
+    const rows = (k.rows || []).filter(function(x){ return +x.c > 0; });
+    if (rows.length < 160) throw new Error('K线不足 ' + rows.length + ' 根');
+    const c = rows.map(function(x){ return +x.c; });
+    const d = rows.map(function(x){ return String(x.t || x.d); });
+    const n = c.length, N = 120, NH = 20;
+    const maAt = function(i){
+      if (i < N - 1) return null;
+      let s = 0; for (let j = i - N + 1; j <= i; j++) s += c[j];
+      return s / N;
+    };
+    const hiAt = function(i){
+      if (i < NH - 1) return null;
+      let m = 0; for (let j = i - NH + 1; j <= i; j++) m = Math.max(m, c[j]);
+      return m;
+    };
+    /* 状态机：空仓 → 收盘上穿MA120 且 收盘≥20日新高 → 持有；收盘下穿MA120 → 空仓 */
+    let hold = false, since = '', cnt = 0;
+    for (let i = N; i < n; i++){
+      const m0 = maAt(i - 1), m1 = maAt(i), h1 = hiAt(i);
+      if (m0 == null || m1 == null || h1 == null) continue;
+      const up = c[i - 1] <= m0 && c[i] > m1;
+      const dn = c[i - 1] >= m0 && c[i] < m1;
+      if (!hold && up && c[i] >= h1 - 1e-9){ hold = true; since = d[i]; cnt++; }
+      else if (hold && dn){ hold = false; since = ''; }
+    }
+    RULE4.ok = true;
+    RULE4.hold = hold;
+    RULE4.since = since;
+    RULE4.cnt = cnt;
+    RULE4.ma = maAt(n - 1);
+    RULE4.hi = hiAt(n - 1);
+    RULE4.close = c[n - 1];
+    RULE4.lastDate = d[n - 1];
+    /* 持有天数 */
+    let days = 0;
+    if (hold && since){
+      for (let i = n - 1; i >= 0; i--){ days++; if (d[i] === since) break; }
+    }
+    RULE4.days = days;
+    renderRule4();
+  } catch (e) {
+    RULE4.ok = false; RULE4.err = e.message || String(e);
+    renderRule4();
+  }
+}
+
+function renderRule4(){
+  const box = $('rule4Box');
+  if (!box) return;
+  if (RULE4.ok === false){
+    box.innerHTML = '<div class="hint" style="color:#d05050">规则④择时取数失败：' + esc(RULE4.err) + '</div>';
+    return;
+  }
+  if (RULE4.ok === null){
+    box.innerHTML = '<div class="hint dim">规则④择时：未加载</div>';
+    return;
+  }
+  const hold = RULE4.hold;
+  const col = hold ? '#3ecf6a' : '#e05555';
+  const ma60 = (typeof MA60 !== 'undefined' && MA60.state) ? MA60.state : null;
+  let diff = '';
+  if (ma60 && ma60.val && ma60.last){
+    const a = hold, b = (ma60.last >= ma60.val);
+    if (a !== b) diff = '<div style="margin-top:5px;font-size:11.5px;color:#e0a030">'
+      + '⚠ 与「60MA 生命线」不一致：60MA 那边是 <b>' + (b ? '可持仓' : '空仓') + '</b>。'
+      + '两个口径分歧时，以更保守的那个为准。</div>';
+  }
+  const badge = hold
+    ? '<b style="color:' + col + ';font-size:13px">持有</b>'
+    + (RULE4.since ? '<span class="dim">（' + esc(RULE4.since) + ' 入场 · 已 ' + RULE4.days + ' 个交易日）</span>' : '')
+    : '<b style="color:' + col + ';font-size:13px">空仓</b>';
+
+  box.innerHTML = '<div style="margin-top:16px">'
+    + '<div class="col-title" style="margin-top:0"><span>规则④择时 <em>突破MA120 + 创20日新高 · 沪深300</em></span>'
+    + '<span class="meta"><button onclick="refreshRule4()">刷新</button></span></div>'
+    + '<div style="padding:9px 12px;border-radius:8px;background:#12141a;border:1px solid #23252e">'
+    + '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline">'
+    + '当前：' + badge
+    + '<span class="dim">收盘 ' + RULE4.close.toFixed(2) + ' · MA120 ' + RULE4.ma.toFixed(2)
+    + '（' + (RULE4.close >= RULE4.ma ? '在上方' : '在下方') + '）· 20日高 ' + RULE4.hi.toFixed(2) + '</span>'
+    + '<span class="dim">数据日 ' + esc(RULE4.lastDate) + '</span>'
+    + '</div>' + diff
+    + '<div class="dim" style="font-size:11.5px;margin-top:5px;line-height:1.7">'
+    + '规则：收盘<b>上穿</b> MA120 且同时<b>创 20 日新高</b> → 持有；收盘<b>下穿</b> MA120 → 空仓。<br>'
+    + '<b style="color:#7ee0b0">Lab164 实测（17 年）</b>：规则④ 沪深300 年化 +15.09% / 回撤 −30.0% / Calmar 0.50，'
+    + '比“只突破均线”的 +13.00% / −34.5% / 0.38 更好，<b>交易次数从 91 笔降到 25 笔</b>。'
+    + '参数 N=10~30 结果稳定，N≥40 失效（条件太严）。<br>'
+    + '<span style="color:#e0a030">它过滤的是假突破，不是提高收益的加速器；仍是满仓/空仓的二值开关，不解决选股。</span>'
+    + '</div></div></div>';
+}
+
+/* ================================================================
    60MA 生命线择时（来自《冲刺白马股》，全书唯一经得起检验的规则）
    ----------------------------------------------------------------
    22 年实测（lab36，信号次日生效，未计交易成本）：
@@ -11456,6 +11568,7 @@ async function runFunnel(){
     FSTATE.gate = funnelGate(st);
     /* 60MA 生命线：不阻塞主流程，失败也不影响选股 */
     try { await refreshMA60(); } catch (e) {}
+    try { await refreshRule4(); } catch (e) {}
     try { renderMA60(); } catch (e) {}
     try { FSTATE.split = breadthSplit(await ensureBreadthRows(snap)); } catch (e) { FSTATE.split = null; }
 
