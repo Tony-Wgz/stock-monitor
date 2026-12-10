@@ -2110,6 +2110,7 @@ async function scanEtfMomentum(){
   box.innerHTML = '<span class="dim">正在拉 4 只 ETF 的日线…</span>';
   try {
     const rows = [];
+    const errs = [];
     await Promise.all(ETF_POOL.map(async e => {
       try {
         /* 2026-12-10：ETF 用 kline() 会失败——东财那条路的 secid 对 ETF 拼不对，
@@ -2126,24 +2127,27 @@ async function scanEtfMomentum(){
         const m = momentumScore(c);
         if (!m) return;
         const last = rs[rs.length-1], prev = rs[rs.length-2];
+        /* 2026-12-10 删掉一段误粘进来的代码：
+           这里原本引用了 r.code 和 n（那是「深跌反转」扫描里的变量），
+           ETF 这个函数里没有这两个变量 → 每只 ETF 取完数据后都抛 ReferenceError，
+           被外层 catch 静默吞掉 → rows 为空 → 整张卡永远显示「取数失败」。
+           这也是为什么换成新浪、换成腾讯 qfq 都没用——错在取数之后。
+           ETF 也不需要「近20日跌停数」这个维度。 */
         let dn = 0;
-        /* 2026-12-08：加「近20日跌停数」——跌停越多，越可能是个股利空（监管/暴雷/增持违约），
-           不是市场恐慌。603358 华达科技就是典型：连续跌停 66%，今天收阳触发信号，
-           但它是被责令改正 + 立案调查的票，不属于「错杀」。 */
-        const dnLim = /^(300|301|688)/.test(r.code) ? -19.4 : -9.8;
-        for (let j = Math.max(1, n - 20); j < n; j++){
-          if ((c[j] / c[j-1] - 1) * 100 <= dnLim) dn++;
-        }
         const n25 = Math.min(25, c.length);
         const amtV = (rs[rs.length-1] && rs[rs.length-1].amt) ? rs[rs.length-1].amt : null;
         rows.push({ name: e.name, tag: e.tag, sym: e.sym, close: c[c.length-1], dn: dn, amt: amtV,
                     day: (c[c.length-1]/prev.c - 1)*100,
                     chg25: (c[c.length-1]/c[c.length-n25] - 1)*100,
                     ann: m.ann, r2: m.r2, score: m.score });
-      } catch (err) {}
+      } catch (err) {
+        errs.push(e.name + '：' + (err && err.message ? err.message : String(err)));
+      }
     }));
     if (!rows.length){
-      box.innerHTML = '<span style="color:#d05050">取数失败（新浪/腾讯 ETF 日线不可用）</span>';
+      box.innerHTML = '<span style="color:#d05050">ETF 取数全部失败</span>'
+        + '<div class="dim" style="font-size:11.5px;margin-top:4px">'
+        + (errs.length ? esc(errs.join('；')) : '（4 只都没取到 ≥25 根 K 线）') + '</div>';
       return;
     }
     rows.sort((a,b) => b.score - a.score);
