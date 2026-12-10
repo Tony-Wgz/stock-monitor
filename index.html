@@ -1897,12 +1897,14 @@ async function loadDarkMap(force){
   return DARKC.map;
 }
 
-/* 单元格：暗盘占比。<15% 绿（干净），15~20% 黄，>20% 红（有抛压） */
+/* 单元格：暗盘占比。
+   2026-12-10 实测分布（5386 只）：中位 3.0% · 75分位 5.0% · 90分位 7.2% · 99分位 12.2% · 最大 17%
+   → 阈值按分位数定：<5% 绿（正常）／5~8% 黄（偏高）／>8% 红（前 10%，有盘后抛压） */
 function darkCell(code){
   if (!DARKC.map) return '<td class="dim">—</td>';
   const v = DARKC.map[code];
   if (v == null) return '<td class="dim">—</td>';
-  const col = v > 20 ? '#e06060' : (v > 15 ? '#e0a030' : '#7ee0b0');
+  const col = v > 8 ? '#e06060' : (v > 5 ? '#e0a030' : '#7ee0b0');
   return '<td style="color:' + col + '">' + v.toFixed(1) + '%</td>';
 }
 
@@ -2023,7 +2025,7 @@ async function scanDividend(){
     box.innerHTML = '<div style="margin-bottom:6px">全市场 <b>' + rows.length + '</b> 只有分红记录，'
       + '按股息率排序取前 30（第 1 名 ' + top[0].name + ' ' + top[0].dy.toFixed(2) + '%）</div>'
       + '<div class="tbl-wrap" style="max-height:320px;overflow:auto"><table><thead><tr>'
-      + '<th>#</th><th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>股息率</th><th title="暗盘资金占成交额比例；>20% 有抛压">暗盘</th>'
+      + '<th>#</th><th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>股息率</th><th title="暗盘资金/成交额。全市场中位3%；>8% 属前10%，有抛压">暗盘</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>'
       + '<div class="dim" style="font-size:11px;margin-top:4px">'
       + '回测里取前 10~30 只等权、每 10 个交易日调仓。股息率 &gt;5% 且能持续的才算真高股息，'
@@ -2221,7 +2223,7 @@ async function scanDeepDrop(){
       + ' <span class="dim">（按 60 日跌幅排序）—— 这是崩盘反弹工具，出现时说明市场已剧烈调整</span>'
       + '<div class="dim" style="font-size:11px;margin-top:2px"><b style="color:#e06060">「20日跌停」≥2 的票要当心</b>：连续跌停多为个股利空（监管处罚 / 业绩暴雷 / 增持违约），不是市场错杀——策略回测没区分这两种情况。</div></div>'
       + '<div class="tbl-wrap" style="max-height:300px;overflow:auto"><table><thead><tr>'
-      + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>60日跌幅</th><th>RSI14</th><th>量比</th><th>20日跌停</th><th title="暗盘资金占成交额比例；Lab160实测高占比次日跑输，>20% 有抛压">暗盘</th>'
+      + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>60日跌幅</th><th>RSI14</th><th>量比</th><th>20日跌停</th><th title="暗盘资金/成交额。全市场中位3%；>8% 属前10%，有盘后抛压">暗盘</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   } catch (e) {
     box.innerHTML = '<span style="color:#d05050">扫描失败：' + esc(e.message || e) + '</span>';
