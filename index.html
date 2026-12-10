@@ -2086,7 +2086,13 @@ async function scanEtfMomentum(){
     const rows = [];
     await Promise.all(ETF_POOL.map(async e => {
       try {
-        const k = await kline(e.sym, 101, 60);
+        /* 2026-12-10：ETF 用 kline() 会失败——东财那条路的 secid 对 ETF 拼不对，
+           腾讯对 ETF 也可能空，三级降级没兜住，整张卡显示「取数失败」。
+           实测新浪 jsonp 对 sh518880/sh513100/sz159915/sh510180 都能取，
+           所以改成新浪优先、kline 兜底。 */
+        let k = null;
+        try { k = await klineSina(e.sym, 60); } catch (_) {}
+        if (!k || !k.rows || k.rows.length < 25) k = await kline(e.sym, 101, 60);
         const rs = (k.rows || []).filter(x => +x.c > 0);
         if (rs.length < 25) return;
         const c = rs.map(x => +x.c);
@@ -7469,7 +7475,7 @@ function renderRule4(){
     return;
   }
   if (RULE4.ok === null){
-    box.innerHTML = '<div class="hint dim">规则④择时：未加载</div>';
+    box.innerHTML = '<div class="hint dim">规则④择时：正在取沪深300 日线…</div>';
     return;
   }
   const hold = RULE4.hold;
@@ -11883,6 +11889,8 @@ function showTab(key){
       if (MA60.state.val) renderMA60();
       else refreshMA60().then(function(){ try { renderMA60(); } catch (e) {} }).catch(function(){});
     } catch (e) {}
+    /* 规则④择时：之前只挂在选股漏斗里，进大盘温度不触发 → 卡片是空的（用户实测） */
+    try { if (RULE4.ok === null || !RULE4.close) refreshRule4(); } catch (e) {}
     /* ETF 动量轮动：4 只 ETF 拉一次就够，进页面时自动算（约 1 秒） */
     try { if (!ETF_MOM.rows.length && !ETF_MOM.busy) scanEtfMomentum(); } catch (e) {}
     /* 高股息池：分红表 63KB，进页面时拉一次 */
