@@ -2111,6 +2111,7 @@ async function scanEtfMomentum(){
   try {
     const rows = [];
     const errs = [];
+    const dateMap = {};
     await Promise.all(ETF_POOL.map(async e => {
       try {
         /* 2026-12-10：ETF 用 kline() 会失败——东财那条路的 secid 对 ETF 拼不对，
@@ -2136,6 +2137,7 @@ async function scanEtfMomentum(){
         let dn = 0;
         const n25 = Math.min(25, c.length);
         const amtV = (rs[rs.length-1] && rs[rs.length-1].amt) ? rs[rs.length-1].amt : null;
+        dateMap[e.name] = rs.map(function(x){ return [String(x.t).slice(0,10), +x.c]; });
         rows.push({ name: e.name, tag: e.tag, sym: e.sym, close: c[c.length-1], dn: dn, amt: amtV,
                     day: (c[c.length-1]/prev.c - 1)*100,
                     chg25: (c[c.length-1]/c[c.length-n25] - 1)*100,
@@ -2152,6 +2154,62 @@ async function scanEtfMomentum(){
     }
     rows.sort((a,b) => b.score - a.score);
     ETF_MOM.rows = rows;
+
+    /* 2026-12-10：回放最近 120 个交易日，算出「上一次换手是哪天、从谁换成谁、拿了几天」。
+       用户要的是能照着做的指令，不是一堆打分。 */
+    let switchInfo = null;
+    try {
+      const names = Object.keys(dateMap);
+      if (names.length >= 2){
+        const days = dateMap[names[0]].map(function(x){ return x[0]; });
+        const priceAt = {};
+        names.forEach(function(n){
+          const m = {};
+          dateMap[n].forEach(function(x){ m[x[0]] = x[1]; });
+          priceAt[n] = m;
+        });
+        const picks = [];
+        for (let i = 29; i < days.length; i++){
+          let best = null, bestS = -1e9;
+          for (const n of names){
+            let ok = true, sl = 0, sxx = 0, sx = 0, sy = 0, sxy = 0;
+            for (let j = i - 24; j <= i; j++){
+              const p = priceAt[n][days[j]];
+              if (!p){ ok = false; break; }
+              const y = Math.log(p), x = j - (i - 24);
+              sx += x; sy += y; sxx += x * x; sxy += x * y; sl++;
+            }
+            if (!ok || sl < 25) continue;
+            const den = sl * sxx - sx * sx;
+            if (den <= 0) continue;
+            const b = (sl * sxy - sx * sy) / den;
+            const a0 = (sy - b * sx) / sl;
+            let ss = 0, st = 0, my = sy / sl;
+            for (let j = i - 24; j <= i; j++){
+              const p = priceAt[n][days[j]], y = Math.log(p), x = j - (i - 24);
+              const pr = a0 + b * x;
+              ss += (y - pr) * (y - pr); st += (y - my) * (y - my);
+            }
+            const r2 = st > 0 ? 1 - ss / st : 0;
+            const s0 = b * 244 * 100 * Math.max(0, r2);
+            if (s0 > bestS){ bestS = s0; best = n; }
+          }
+          if (best) picks.push({ d: days[i], n: best });
+        }
+        let lastIdx = -1;
+        for (let i = picks.length - 1; i >= 1; i--){
+          if (picks[i].n !== picks[i-1].n){ lastIdx = i; break; }
+        }
+        if (lastIdx > 0){
+          switchInfo = { from: picks[lastIdx-1].n, to: picks[lastIdx].n,
+                         date: picks[lastIdx].d, days: picks.length - 1 - (lastIdx - 1) };
+        } else if (picks.length){
+          switchInfo = { from: null, to: picks[picks.length-1].n, date: picks[0].d,
+                         days: picks.length - 1 };
+        }
+      }
+    } catch (e) {}
+    ETF_MOM.switchInfo = switchInfo;
     const head = rows[0];
     const body = rows.map((r, i) => {
       const hold = i === 0;
@@ -2201,6 +2259,24 @@ async function scanEtfMomentum(){
     box.innerHTML = intro + '<div style="margin-bottom:6px">当前应持有 <b style="color:#7ee0b0">'
       + esc(head.name) + '</b> <span class="dim">（打分 ' + head.score.toFixed(2)
       + '，25日 ' + (head.chg25>=0?'+':'') + head.chg25.toFixed(2) + '%，拟合度 ' + head.r2.toFixed(2) + '）</span></div>'
+      + (function(){
+          const si = ETF_MOM.switchInfo;
+          if (!si) return '';
+          const second = rows[1];
+          const gap = second ? (head.score - second.score) : null;
+          let t = '<div class="dim" style="font-size:11.5px;margin-bottom:6px;line-height:1.7">'
+            + '<b style="color:#ccc">上次换手：</b>' + esc(si.date)
+            + (si.from ? ' 从 ' + esc(si.from) + ' 换成 <b>' + esc(si.to) + '</b>'
+                       : ' 起持有 <b>' + esc(si.to) + '</b>')
+            + ' · 已拿 ' + si.days + ' 个交易日</div>';
+          if (second && gap != null && gap < 0.15){
+            t += '<div style="font-size:11.5px;color:#e0a030;margin-bottom:6px">'
+              + '⚠ 第一名（' + head.score.toFixed(2) + '）和第二名 ' + esc(second.name)
+              + '（' + second.score.toFixed(2) + '）差距很小，可能来回换手 —— '
+              + '这种时候硬跟会亏手续费，可以等它走稳再换。</div>';
+          }
+          return t;
+        })()
       + warn;
 
       + '<div class="tbl-wrap"><table><thead><tr>'
