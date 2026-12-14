@@ -12361,7 +12361,13 @@ function showTab(key){
     setTimeout(drawHeatmap, 30);
     setTimeout(() => { try { refreshTechGroups(); } catch (e) {} }, 80);
   }
-  if (key === 'screen') setTimeout(() => { try { renderWL(); } catch (e) {} }, 30);
+  if (key === 'screen') setTimeout(async () => {
+    /* 2026-12-14：以前切到这个标签只 renderWL()（用的是页面打开时缓存的旧数据）——
+       云端删掉 20261212 那条假记录后，用户页面还显示旧日期，要整页刷新才变。
+       现在每次切过来都重拉一次 watchlist，再渲染。 */
+    try { await wlLoad(); } catch (e) {}
+    try { renderWL(); } catch (e) {}
+  }, 30);
   if (key === 'funnel') renderFunnel();
   if (key === 'pre'){ try { renderCal(); } catch (e) {} }
   if (key === 'diag') setTimeout(() => { try { renderHealth(); } catch (e) {} }, 60);
