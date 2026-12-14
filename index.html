@@ -1214,7 +1214,14 @@ function renderWL(){
   }
   const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
     + '<span><b>候选池</b> <span class="dim">' + last.d + ' · ' + picks.length + ' 只</span></span>'
-    + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 5/20量能1.1~2.5</span></div>';
+    + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 5/20量能1.1~2.5</span></div>'
+    /* 2026-12-14：把筛选条件翻译成一句人话，放在标题和规则之间。
+       口径提醒：这里的「强度/净额」是盘口主动买卖（外盘−内盘），不是「主力净额」，
+       阈值是直觉拼的、没回测过。 */
+    + '<div class="dim" style="font-size:11.5px;margin:-2px 0 8px;line-height:1.6">'
+    + '一句话：<b>主动买盘明显多于主动卖盘、当天温和上涨、近一周成交量比之前一个月放大、'
+    + '一个月内没有大涨</b>的股票'
+    + '<span style="font-size:11px">（盘口口径，不是「主力净额」）</span></div>';
   if (!picks.length){
     box.innerHTML = head + '<span class="dim">当天没有符合条件的标的</span>';
     return;
