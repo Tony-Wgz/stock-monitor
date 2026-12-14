@@ -1936,7 +1936,7 @@ async function loadDarkMap(force){
      格式 {"date":"20261214","items":{"000001":[-1.23,-1.32]}}  [净额亿, 涨跌幅%]
    ⚠ 口径与东财「超大单+大单」不同，实测差约 3%，只用于同一时点横向比较
    ---------------------------------------------------------------------- */
-const MFD = { map: null, date: '', ok: null };
+const MFD = { map: null, date: '', mood: null, ok: null };
 
 async function mainflowLoad(){
   if (MFD.map) return MFD.map;
@@ -1945,6 +1945,7 @@ async function mainflowLoad(){
     if (j && j.items && typeof j.items === 'object'){
       MFD.map = j.items;
       MFD.date = j.date || '';
+      MFD.mood = j.mood || null;
       MFD.ok = true;
       return MFD.map;
     }
@@ -2000,6 +2001,7 @@ async function scanSentiment(){
   SENTI.busy = true;
   box.innerHTML = '<span class="dim">统计涨跌停家数…</span>';
   try {
+    try { await mainflowLoad(); } catch (e) {}
     const snap = await marketSnapshot(false);
     let zt = 0, dt = 0, st = 0;
     (snap || []).forEach(function(r){
@@ -2024,6 +2026,14 @@ async function scanSentiment(){
       + '<b style="color:' + META.c + ';font-size:14px">情绪周期：' + META.name + '</b>'
       + '<span class="dim">涨停 <b style="color:#e06060">' + zt + '</b> 家 · 跌停 <b style="color:#3ecf6a">'
       + dt + '</b> 家</span>'
+      + (function(){
+          const m = MFD.mood;
+          if (!m || m.sealRate == null) return '<span class="dim">封板率 --</span>';
+          const c = m.sealRate >= 60 ? '#e06060' : (m.sealRate >= 45 ? '#e0a030' : '#3ecf6a');
+          return '<span class="dim" title="涨停 ÷ (涨停+炸板)。≥60% 封得牢，&lt;45% 炸板多">封板率 <b style="color:'
+            + c + '">' + m.sealRate.toFixed(1) + '%</b>'
+            + ' <span style="font-size:11px">（炸板 ' + (m.zb || 0) + ' 家 · ' + esc(MFD.date || '') + '）</span></span>';
+        })()
       + '<span class="dim" style="font-size:11.5px">' + META.hist + '</span></div>'
       + '<div class="dim" style="font-size:11.5px;margin-top:4px">' + META.tip
       + '　<b>注意：这个指标是「描述当下」，不是预测明天</b>，冰点之所以有效是因为它对应恐慌出清。</div>';
