@@ -190,34 +190,78 @@ DATA_DIR = os.path.abspath(os.path.join(HERE, "..", "data"))
 
 def fetch_mainflow(date, timeout=30):
     """一次取全市场每只票的主力净额。返回 {code: [净额亿, 涨跌幅%]} 或 None"""
-    body = json.dumps({"message": f"{date}主力净额 {date}涨跌幅", "rang": "AG"},
+    body = json.dumps({"message": f"{date}主力净额 {date}涨跌幅 "
+                                         f"{date}最高价 {date}收盘价 {date}昨收", "rang": "AG"},
                       ensure_ascii=False).encode("utf-8")
     url = TQLEX + "?Entry=" + urllib.parse.quote(TQLEX_ENTRY, safe=":.")
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": UA})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            j = json.loads(r.read().decode("utf-8", "replace"))
-    except Exception as e:
-        print(f"  mainflow {date}: 失败 {type(e).__name__} {str(e)[:60]}")
-        return None
+    j = None
+    # TQLEX 偶发抽风（返回空/非 JSON），实测同一次查询重试就能过，给 3 次机会
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                j = json.loads(r.read().decode("utf-8", "replace"))
+            if isinstance(j, list) and len(j) >= 1000:
+                break
+        except Exception as e:
+            if attempt == 2:
+                print(f"  mainflow {date}: 失败 {type(e).__name__} {str(e)[:60]}")
+                return None
+        time.sleep(2 + attempt * 2)
     if not isinstance(j, list) or len(j) < 1000:
         print(f"  mainflow {date}: 返回行数不足")
         return None
-    kn, kp = None, None
+    kn = kp = khi = kc = kpc = None
     for key in j[0].keys():
         if "净流入额" in key:
             kn = key
         elif "涨跌幅" in key:
             kp = key
+        elif "最高价" in key:
+            khi = key
+        elif key.startswith("收盘价"):
+            kc = key
+        elif "前收盘" in key:
+            kpc = key
     if not kn or date not in str(kn):
         print(f"  mainflow {date}: 字段/日期不符")
         return None
     out = {}
+    zt = zb = st_zt = 0
     for row in j:
         code = str(row.get("code") or "")
         if len(code) != 6:
             continue
+        # 涨跌停统计（2026-12-14）：TQLEX 没有炸板字段，用 最高/收盘/昨收 自己算。
+        # 主板 ST 的限制是 5%，TQLEX 不返回 ST 标记，所以按「只在 5% 处触板」反推。
+        try:
+            hi = float(row.get(khi)); cl = float(row.get(kc)); pc = float(row.get(kpc))
+        except (TypeError, ValueError):
+            hi = cl = pc = 0.0
+        if pc > 0 and cl > 0 and khi:
+            if code.startswith(("300", "301", "688")):
+                base = 0.20
+            elif code.startswith(("4", "8", "92")):
+                base = 0.30
+            else:
+                base = 0.10
+            lim = round(pc * (1 + base), 2)
+            if cl >= lim - 0.005:
+                zt += 1
+            elif hi >= lim - 0.005:
+                zb += 1
+            elif base == 0.10:
+                # ST 的涨停价是 5%。这里**必须用精确匹配**（容差一个价位），
+                # 不能用 >=：主板股票涨 6%、7% 很常见，用 >= 会把它们全算成
+                # 「触及 5% 涨停」，第一版就因此把炸板算成 139 只（真实约 37）。
+                lim5 = round(pc * 1.05, 2)
+                near5 = 0.011
+                if abs(hi - lim5) <= near5:
+                    if abs(cl - lim5) <= near5:
+                        st_zt += 1
+                    else:
+                        zb += 1
         try:
             net = round(float(row.get(kn) or 0) / 1e8, 3)
         except (TypeError, ValueError):
@@ -229,7 +273,10 @@ def fetch_mainflow(date, timeout=30):
             except (TypeError, ValueError):
                 pct = None
         out[code] = [net, pct]
-    return out if len(out) >= 1000 else None
+    if len(out) < 1000:
+        return None
+    return out, {"zt": zt, "stZt": st_zt, "zb": zb,
+                 "sealRate": round(zt / (zt + zb) * 100, 1) if (zt + zb) else None}
 
 
 def save_mainflow(date):
@@ -242,6 +289,7 @@ def save_mainflow(date):
     got = fetch_mainflow(date)
     if not got:
         return False
+    items, mood = got
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
         payload = {
@@ -250,13 +298,16 @@ def save_mainflow(date):
             "src": "TQLEX NLPSE 逐笔买卖",
             "unit": "亿元",
             "note": "口径与东财「超大单+大单」不同，实测差约 3%；只用于同一时点横向比较",
-            "n": len(got),
-            "items": got,
+            "n": len(items),
+            "mood": mood,
+            "items": items,
         }
         json.dump(payload, open(os.path.join(DATA_DIR, "mainflow.json"), "w",
                                 encoding="utf-8"), ensure_ascii=False)
-        tot = sum(v[0] for v in got.values())
-        print(f"  mainflow {date}: {len(got)} 只 · 合计 {tot:+.2f} 亿 → data/mainflow.json")
+        tot = sum(v[0] for v in items.values())
+        print(f"  mainflow {date}: {len(items)} 只 · 合计 {tot:+.2f} 亿 → data/mainflow.json")
+        print(f"    涨停 {mood['zt']}（含ST另计 {mood['stZt']}）· 炸板 {mood['zb']}"
+              f" · 封板率 {mood['sealRate']}%")
         return True
     except Exception as e:
         print(f"  mainflow 写入失败: {type(e).__name__} {str(e)[:60]}")
