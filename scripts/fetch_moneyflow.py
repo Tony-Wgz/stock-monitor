@@ -175,6 +175,10 @@ def load_series():
 def save_series(by_date):
     os.makedirs(OUT, exist_ok=True)
     items = [by_date[k] for k in sorted(by_date)][-250:]
+    # 2026-12-14：updatedAt 只保留日期，不写时分秒。
+    # 起因：当天 20:51 / 20:55 两次工作流并发，各自写了一份 moneyflow.json，
+    # updatedAt 差了几分钟 → git rebase 内容冲突 → mainflow.json 那次提交没推上去。
+    # 改成只留日期后，同一天的两次运行产出完全相同的文件，git 不再冲突。
     json.dump({"updatedAt": time.strftime("%Y-%m-%d"), "unit": "亿元",
                "note": "沪(000002)+深(399107) 两只全A指数相加；"
                        "四档为 null 的行来自 TQLEX 兜底（只有主力净额，无拆分）",
@@ -190,7 +194,12 @@ DATA_DIR = os.path.abspath(os.path.join(HERE, "..", "data"))
 
 def fetch_mainflow(date, timeout=30):
     """一次取全市场每只票的主力净额。返回 {code: [净额亿, 涨跌幅%]} 或 None"""
-    body = json.dumps({"message": f"{date}主力净额 {date}涨跌幅 "
+    # 2026-12-14 修：必须写全称「主力资金净流入额(逐笔买卖)」。
+    # 实测「主力净额」这个词是同花顺的模糊语义——单独问还好，一旦和
+    # 「最高价/收盘价/昨收」一起问，它会解析成「主力净流入**量**」（股数），
+    # 21:33 那次云端就跑出了 字段/日期不符 / 净流入量。
+    # 写成全称后稳定返回「主力资金净流入额(逐笔买卖)」。
+    body = json.dumps({"message": f"{date}主力资金净流入额(逐笔买卖) {date}涨跌幅 "
                                          f"{date}最高价 {date}收盘价 {date}昨收", "rang": "AG"},
                       ensure_ascii=False).encode("utf-8")
     url = TQLEX + "?Entry=" + urllib.parse.quote(TQLEX_ENTRY, safe=":.")
@@ -225,7 +234,10 @@ def fetch_mainflow(date, timeout=30):
         elif "前收盘" in key:
             kpc = key
     if not kn or date not in str(kn):
-        print(f"  mainflow {date}: 字段/日期不符")
+        print(f"  mainflow {date}: 字段/日期不符（可能拿到的是「量」不是「额」）")
+        return None
+    if "净流入额" not in kn:
+        print(f"  mainflow {date}: 拿到的是 {kn!r}，不是金额字段，放弃")
         return None
     out = {}
     zt = zb = st_zt = 0
