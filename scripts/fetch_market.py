@@ -408,7 +408,7 @@ def main():
     if not items:
         print("\n没有采到任何数据（接口全部失败），不覆盖已有文件")
         return 1
-    payload = {"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "items": items}
+    payload = {"updatedAt": time.strftime("%Y-%m-%d"), "items": items}
     json.dump(payload, open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
     print(f"\n共 {len(items)} 天：{items[0][0]} ~ {items[-1][0]}")
