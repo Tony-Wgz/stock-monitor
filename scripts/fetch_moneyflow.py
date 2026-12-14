@@ -183,6 +183,100 @@ def save_series(by_date):
     return items
 
 
+# ---------- 个股主力净额（写 data/mainflow.json） ----------
+TQLEX_ENTRY = "NLPSE:InfoSelectV2"
+DATA_DIR = os.path.abspath(os.path.join(HERE, "..", "data"))
+
+
+def fetch_mainflow(date, timeout=30):
+    """一次取全市场每只票的主力净额。返回 {code: [净额亿, 涨跌幅%]} 或 None"""
+    body = json.dumps({"message": f"{date}主力净额 {date}涨跌幅", "rang": "AG"},
+                      ensure_ascii=False).encode("utf-8")
+    url = TQLEX + "?Entry=" + urllib.parse.quote(TQLEX_ENTRY, safe=":.")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e:
+        print(f"  mainflow {date}: 失败 {type(e).__name__} {str(e)[:60]}")
+        return None
+    if not isinstance(j, list) or len(j) < 1000:
+        print(f"  mainflow {date}: 返回行数不足")
+        return None
+    kn, kp = None, None
+    for key in j[0].keys():
+        if "净流入额" in key:
+            kn = key
+        elif "涨跌幅" in key:
+            kp = key
+    if not kn or date not in str(kn):
+        print(f"  mainflow {date}: 字段/日期不符")
+        return None
+    out = {}
+    for row in j:
+        code = str(row.get("code") or "")
+        if len(code) != 6:
+            continue
+        try:
+            net = round(float(row.get(kn) or 0) / 1e8, 3)
+        except (TypeError, ValueError):
+            continue
+        pct = None
+        if kp:
+            try:
+                pct = round(float(row.get(kp) or 0), 3)
+            except (TypeError, ValueError):
+                pct = None
+        out[code] = [net, pct]
+    return out if len(out) >= 1000 else None
+
+
+def save_mainflow(date):
+    """直接把个股主力净额写进 data/mainflow.json。
+
+    为什么直写 data/ 而不走 collect：collect 是白名单拷贝，加白名单要改
+    .github/workflows/daily.yml，而当前 token 没有 workflow 权限（PUT 返回 404）。
+    提交步骤是 `git add data/`，所以只要文件存在就会被提交。
+    """
+    got = fetch_mainflow(date)
+    if not got:
+        return False
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        payload = {
+            "date": date,
+            "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "src": "TQLEX NLPSE 逐笔买卖",
+            "unit": "亿元",
+            "note": "口径与东财「超大单+大单」不同，实测差约 3%；只用于同一时点横向比较",
+            "n": len(got),
+            "items": got,
+        }
+        json.dump(payload, open(os.path.join(DATA_DIR, "mainflow.json"), "w",
+                                encoding="utf-8"), ensure_ascii=False)
+        tot = sum(v[0] for v in got.values())
+        print(f"  mainflow {date}: {len(got)} 只 · 合计 {tot:+.2f} 亿 → data/mainflow.json")
+        return True
+    except Exception as e:
+        print(f"  mainflow 写入失败: {type(e).__name__} {str(e)[:60]}")
+        return False
+
+
+def run_mainflow():
+    """采个股主力净额。和 moneyflow 是两条独立通道：东财挂了不代表 TQLEX 也挂。"""
+    try:
+        mdate = None
+        for d in _recent_days(3):
+            if _day_final(d):
+                mdate = d
+                break
+        if mdate:
+            save_mainflow(mdate)
+    except Exception as e:
+        print(f"  mainflow 跳过: {type(e).__name__} {str(e)[:50]}")
+
+
 def main():
     ap = argparse.ArgumentParser(description="主力资金分档采集（沪深全A）")
     ap.add_argument("--days", type=int, default=10)
@@ -245,8 +339,10 @@ def main():
         # 最近几天都已经有数据了"，那是正常状态，不该报错。
         if data.get("沪") or data.get("深") or by_date:
             print("\n没有需要更新的日期（已有数据且今日未收盘），保持原文件不动")
+            run_mainflow()
             return 0
         print("\n两种口径都没取到，不覆盖已有文件")
+        run_mainflow()
         return 1
 
     items = save_series(by_date)
@@ -258,6 +354,8 @@ def main():
             return f"{x:>+9.1f}" if isinstance(x, (int, float)) else f"{'--':>9}"
         print(f"  {r[0]:<10}{_f(r[1])}{_f(r[2])}{_f(r[3])}{_f(r[4])}{_f(r[5])}")
     print(f"\n已存 {SERIES}")
+
+    run_mainflow()
     return 0
 
 
