@@ -114,7 +114,7 @@ def load_series():
 def save_series(by_date):
     os.makedirs(OUT, exist_ok=True)
     items = [by_date[k] for k in sorted(by_date)][-250:]   # 保留约一年
-    json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "items": items},
+    json.dump({"updatedAt": time.strftime("%Y-%m-%d"), "items": items},
               open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return items
 
