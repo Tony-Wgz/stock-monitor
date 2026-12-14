@@ -1180,7 +1180,8 @@ async function dcRank(dir, size){
 
 /* 3.2 全主板代码表（一天一次，localStorage 缓存） */
 /* 候选池：每天收盘后由 scripts/fetch_watchlist.py 筛出
-   「净主动强度 >8% + 净额 >0.2亿 + 当日涨幅 0~5% + 20日涨幅 <15% + 量比 1.1~2.5」
+   「净主动强度 >8% + 净额 >0.2亿 + 当日涨幅 0~5% + 20日涨幅 <15% + 5/20量能 1.1~2.5」
+   ⚠ 这里的「5/20量能」= 近5日均量 ÷ 再往前20日均量（不是行情软件的分时量比）
    ⚠ 这套阈值是直觉拼的，没经过回测验证 —— 先记录，攒够数据再验证 */
 const WL = { items: [], src: null };
 async function wlLoad(){
@@ -1213,7 +1214,7 @@ function renderWL(){
   }
   const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
     + '<span><b>候选池</b> <span class="dim">' + last.d + ' · ' + picks.length + ' 只</span></span>'
-    + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 量比1.1~2.5</span></div>';
+    + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 5/20量能1.1~2.5</span></div>';
   if (!picks.length){
     box.innerHTML = head + '<span class="dim">当天没有符合条件的标的</span>';
     return;
@@ -1239,7 +1240,7 @@ function renderWL(){
     + '<th style="text-align:left;padding:2px 6px">代码</th><th style="text-align:left;padding:2px 6px">名称</th>'
     + '<th style="text-align:right;padding:2px 6px">当日</th><th style="text-align:right;padding:2px 6px">强度</th>'
     + '<th style="text-align:right;padding:2px 6px">净额</th><th style="text-align:right;padding:2px 6px">5日</th>'
-    + '<th style="text-align:right;padding:2px 6px">20日</th><th style="text-align:right;padding:2px 6px">量比</th>'
+    + '<th style="text-align:right;padding:2px 6px">20日</th><th style="text-align:right;padding:2px 6px" title="近5日均量 ÷ 再往前20日均量（不含最近5日）。不是行情软件的分时量比">5/20量能</th>'
     + '</tr></thead><tbody>' + rows + '</tbody></table>';
 }
 
