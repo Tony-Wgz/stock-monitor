@@ -302,7 +302,7 @@ def main():
             pass
     hist[today] = {"d": today, "picks": picked, "pinned": pinned_rows}
     keep = [hist[k] for k in sorted(hist)][-120:]
-    json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+    json.dump({"updatedAt": time.strftime("%Y-%m-%d"),
                "rule": {"minStr": a.min_str, "minNet": a.min_net, "maxPct": a.max_pct,
                         "maxR20": a.max_r20, "minVr": a.min_vr, "maxVr": a.max_vr},
                "items": keep},
