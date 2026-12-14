@@ -5624,6 +5624,50 @@ async function pairRun(){
       }
       corr = (v1 > 0 && v2 > 0) ? c/Math.sqrt(v1*v2) : 0;
     })();
+    /* 2026-12-14：加「协整检验 + 半衰期」。
+       来源：量化技能库 mean-reversion 的 ADF 与 OU 半衰期。
+       为什么要它：我们现在只有「相关性」一道门槛，但相关性只说明「同步涨跌」，
+       不说明「价差会回归」。半衰期直接告诉你：偏差回到均值要几天。
+         ΔS_t = a + b·S_{t-1} + ε     （S = ln(B) − β·ln(A)）
+         b < 0 才回归；半衰期 = −ln2 / ln(1+b)
+         ADF 的 t 统计量 = b / se(b)，5% 临界值约 −2.86
+       ⚠ 纯 JS 手算，没有 statsmodels；临界值是标准表值，够判断「大致像不像」。 */
+    let halfLife = null, adfT = null, adfOk = false;
+    (function(){
+      const S = [];
+      for (let i = 0; i < rows.length; i++){
+        const a0 = +rows[i].a, b0 = +rows[i].b;
+        if (a0 > 0 && b0 > 0) S.push(Math.log(b0) - ratio * Math.log(a0));
+      }
+      const W2 = Math.min(250, S.length);
+      const s2 = S.slice(-W2);
+      const n2 = s2.length - 1;
+      if (n2 < 40) return;
+      let sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (let i = 1; i < s2.length; i++){
+        const x = s2[i - 1], y = s2[i] - s2[i - 1];
+        sx += x; sy += y; sxx += x * x; sxy += x * y;
+      }
+      const den = n2 * sxx - sx * sx;
+      if (den === 0) return;
+      const b = (n2 * sxy - sx * sy) / den;
+      const a0 = (sy - b * sx) / n2;
+      let ss = 0;
+      for (let i = 1; i < s2.length; i++){
+        const x = s2[i - 1], y = s2[i] - s2[i - 1];
+        const pr = a0 + b * x;
+        ss += (y - pr) * (y - pr);
+      }
+      const sxxC = sxx - sx * sx / n2;
+      if (sxxC <= 0 || n2 < 3) return;
+      const seB = Math.sqrt((ss / (n2 - 2)) / sxxC);
+      adfT = seB > 0 ? b / seB : null;
+      adfOk = adfT != null && adfT < -2.86;
+      if (b < 0 && b > -1){
+        halfLife = -Math.LN2 / Math.log(1 + b);
+        if (!isFinite(halfLife) || halfLife < 0 || halfLife > 9999) halfLife = null;
+      }
+    })();
     const lowCorr = corr < 0.5;
     const holdTxt = hold === 'B' ? ('持 B（' + esc(ib) + '）')
                   : (hold === 'A' ? ('持 A（' + esc(ia) + '）') : '各持一半');
@@ -5667,7 +5711,34 @@ async function pairRun(){
       + '<span class="dim">弹性 β ' + ratio.toFixed(2) + ' · 拟合 R² ' + r2.toFixed(2) + '</span>'
       + '<span style="color:' + (lowCorr ? '#e0a030' : '#7ee0b0') + '">相关性 ' + corr.toFixed(2)
       + (lowCorr ? '（偏低）' : '（合适）') + '</span>'
+      + '<span class="dim" title="价差回归到均值所需的天数；>60 天基本拿不住">'
+      + '半衰期 ' + (halfLife != null ? halfLife.toFixed(0) + ' 天' : '不回归') + '</span>'
+      + '<span style="color:' + (adfOk ? '#7ee0b0' : '#e0a030') + '" '
+      + 'title="ADF 单位根检验：t 值 &lt; −2.86 说明价差是平稳序列（协整成立）">'
+      + '协整 ' + (adfT != null ? 't=' + adfT.toFixed(2) : '—')
+      + (adfOk ? '（通过）' : '（不显著）') + '</span>'
       + '</div>'
+      + (function(){
+          if (adfT == null) return '';
+          let msg = '', warn = false;
+          if (!adfOk){
+            warn = true;
+            msg = '⚠ <b>协整检验没过</b>（ADF t=' + adfT.toFixed(2) + '，需 &lt; −2.86）：'
+                + '这两只票的价差不是平稳序列，"它该回归"这个前提不成立，做配对等于赌方向。';
+          } else if (halfLife != null && halfLife > 60){
+            warn = true;
+            msg = '⚠ <b>半衰期 ' + halfLife.toFixed(0) + ' 天太长</b>：价差确实会回归，'
+                + '但一次偏离要走两个多月，资金占用久、中途再偏离的概率高。';
+          } else if (halfLife != null && halfLife >= 3){
+            msg = '半衰期 ' + halfLife.toFixed(0) + ' 天 —— 偏差大约 ' + halfLife.toFixed(0)
+                + ' 个交易日回到均值，持有周期就按这个数来。';
+          }
+          if (!msg) return '';
+          return '<div style="margin-top:5px;padding:6px 9px;border-radius:6px;font-size:11.5px;line-height:1.7;'
+            + 'background:' + (warn ? 'rgba(224,160,48,.10)' : 'rgba(126,224,176,.08)') + ';'
+            + 'border:1px solid ' + (warn ? 'rgba(224,160,48,.4)' : 'rgba(126,224,176,.3)') + ';'
+            + 'color:' + (warn ? '#e0a030' : '#7ee0b0') + '">' + msg + '</div>';
+        })()
       + (lowCorr ? '<div style="margin-top:5px;padding:6px 9px;border-radius:6px;background:rgba(224,160,48,.12);'
           + 'border:1px solid rgba(224,160,48,.4);font-size:11.5px;color:#e0a030">'
           + '⚠ <b>这两只票相关性只有 ' + corr.toFixed(2) + '，不适合做配对</b>：配对轮换赚的是「价差来回回归」，'
