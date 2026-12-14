@@ -1201,6 +1201,16 @@ function renderWL(){
   }
   const last = a[a.length-1];
   const picks = last.picks || [];
+  /* 2026-12-14：把每日候选池也记入信号台账（策略名「当日候选池」）。
+     只在候选池日期 = 数据日时记，避免把旧数据当成今天的；
+     同一天同一只只记一次（ledgerAdd 内部按 日期|代码|策略 去重）。
+     这里是唯一会自动入账的来源（其他策略都是用户点筛选时才记）。 */
+  if (picks.length && String(last.d) === dataDate8()){
+    try {
+      const n = ledgerAdd(picks, 'watchlist', '当日候选池', picks.length);
+      if (n > 0 && typeof renderLedgerCard === 'function') renderLedgerCard();
+    } catch (e) {}
+  }
   const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
     + '<span><b>候选池</b> <span class="dim">' + last.d + ' · ' + picks.length + ' 只</span></span>'
     + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 量比1.1~2.5</span></div>';
@@ -11028,13 +11038,15 @@ function ledgerSave(o){
 function ledgerKey(e){ return e.d + '|' + e.code + '|' + e.strat; }
 
 /* 记录一批筛选结果 */
-function ledgerAdd(rows, stratKey, stratLabel){
+function ledgerAdd(rows, stratKey, stratLabel, limit){
   if (!rows || !rows.length) return 0;
   const o = ledgerLoad();
   const d = dataDateStr();                  // 数据日（不是日历日）
   const seen = new Set(o.entries.map(ledgerKey));
   let add = 0;
-  rows.slice(0, LEDGER_TOP).forEach(r => {
+  /* limit：默认只记前 LEDGER_TOP 只（防止一次筛几千只灌水）；
+     候选池这种「本来就是完整名单、每天只有十几只」的来源传 picks.length 全记 */
+  rows.slice(0, limit || LEDGER_TOP).forEach(r => {
     if (!r || !r.code) return;
     const k = d + '|' + r.code + '|' + stratKey;
     if (seen.has(k)) return;                 // 同一天同一策略同一只票只记一次
@@ -11132,11 +11144,14 @@ function ledgerStats(o){
     });
     const n = rs.length;
     const win = rs.filter(x => x.r > 0).length;
-    const beat = rs.filter(x => x.b == null || x.r > x.b).length;
+    /* 2026-12-14 修：原来 `x.b == null || x.r > x.b` 把「没有基准收益」也算成跑赢，
+       会虚抬跑赢率。现在只在有基准的记录里统计，分母也换成有基准的条数。 */
+    const withB = rs.filter(x => x.b != null);
+    const beat = withB.filter(x => x.r > x.b).length;
     out.byHz[h] = {
-      n: n, win: win, beat: beat,
+      n: n, win: win, beat: beat, beatN: withB.length,
       winRate: n ? Math.round(win / n * 100) : null,
-      beatRate: n ? Math.round(beat / n * 100) : null,
+      beatRate: withB.length ? Math.round(beat / withB.length * 100) : null,
       avg: n ? +(rs.reduce((s, x) => s + x.r, 0) / n).toFixed(2) : null
     };
   });
