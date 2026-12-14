@@ -125,7 +125,7 @@ def update_series():
         # 找 20 个交易日前
         it["chg20"] = round(it["shares"] - items[i - 20]["shares"], 1) if i >= 20 else None
     series = {
-        "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updatedAt": time.strftime("%Y-%m-%d"),
         "unit": "亿份",
         "note": "仅沪市（深交所接口在 akshare 里报错），沪市占 A 股 ETF 大头",
         "items": items,
