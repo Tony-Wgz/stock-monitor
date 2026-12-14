@@ -143,7 +143,7 @@ def main():
 
     payload = {
         "date": date,
-        "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updatedAt": time.strftime("%Y-%m-%d"),
         "src": "TQLEX NLPSE 逐笔买卖",
         "unit": "亿元",
         "note": "口径与东财「超大单+大单」不同，实测差约 3%，只用于同一时点横向比较",
