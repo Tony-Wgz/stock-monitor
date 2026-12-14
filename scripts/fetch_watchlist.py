@@ -145,6 +145,10 @@ def quotes(codes, batch=200):
                 "out": outc, "inn": inn,
                 "strength": (outc - inn) / tot * 100,
                 "net": amt * (outc - inn) / tot,
+                # 2026-12-14：腾讯行情自带时间戳（f[30] 如 20261214150000）。
+                # 周六本地补采时它返回的是周五的数据，脚本却按"今天"写进历史 ——
+                # watchlist.json 里就多了一条 20261212（周六）的假记录。
+                "d": str(f[30])[:8] if len(f) > 30 else "",
             }
         time.sleep(0.25)
     return out
@@ -288,6 +292,12 @@ def main():
     print(f"二筛（20日涨<{a.max_r20}% 量比{a.min_vr}~{a.max_vr}）：{len(picked)} 只\n")
 
     today = _bj_now().strftime("%Y%m%d")
+    # 2026-12-14：行情日期必须等于今天，否则说明当前不是交易日（周末/节假日），
+    # 腾讯返回的是上一个交易日的快照 —— 不能拿它当"今天的候选池"写进历史。
+    qdates = {v.get("d") for v in q.values() if v.get("d")}
+    if q and today not in qdates:
+        print(f"  行情日期 {sorted(qdates)[-3:]} 不是今天 {today}（非交易日或尚未开盘）→ 不写入候选池")
+        return 0
     if not _day_final(today):
         print(f"  今天（{today}）还没收盘（北京 15:05 前），候选池不写入，等收盘后再采")
         return 0
