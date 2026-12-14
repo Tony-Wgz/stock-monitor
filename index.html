@@ -1930,6 +1930,39 @@ async function loadDarkMap(force){
   return DARKC.map;
 }
 
+/* ---------- 个股主力净额（2026-12-14） -----------------------------------
+   数据：data/mainflow.json，云端每天 17:00 由 scripts/fetch_moneyflow.py 写入
+     来源 TQLEX NLPSE（逐笔买卖口径），全市场 5,219 只一次取回
+     格式 {"date":"20261214","items":{"000001":[-1.23,-1.32]}}  [净额亿, 涨跌幅%]
+   ⚠ 口径与东财「超大单+大单」不同，实测差约 3%，只用于同一时点横向比较
+   ---------------------------------------------------------------------- */
+const MFD = { map: null, date: '', ok: null };
+
+async function mainflowLoad(){
+  if (MFD.map) return MFD.map;
+  try {
+    const j = await loadRemote('mainflow');
+    if (j && j.items && typeof j.items === 'object'){
+      MFD.map = j.items;
+      MFD.date = j.date || '';
+      MFD.ok = true;
+      return MFD.map;
+    }
+  } catch (e) {}
+  MFD.ok = false;
+  return null;
+}
+
+/* 单元格：主力净额（亿元）。红=净流入，绿=净流出（和 A 股涨跌配色一致） */
+function mainflowCell(code){
+  if (!MFD.map) return '<td class="dim">—</td>';
+  const v = MFD.map[code];
+  if (!v || v[0] == null) return '<td class="dim">—</td>';
+  const x = +v[0];
+  const col = x > 0 ? '#e06060' : (x < 0 ? '#3ecf6a' : '#8a8a94');
+  return '<td style="color:' + col + '">' + (x > 0 ? '+' : '') + x.toFixed(2) + '</td>';
+}
+
 /* 单元格：暗盘占比。
    2026-12-10 实测分布（5386 只）：中位 3.0% · 75分位 5.0% · 90分位 7.2% · 99分位 12.2% · 最大 17%
    → 阈值按分位数定：<5% 绿（正常）／5~8% 黄（偏高）／>8% 红（前 10%，有盘后抛压） */
@@ -2369,6 +2402,7 @@ async function scanDeepDrop(){
       return;
     }
     await loadDarkMap();          /* 暗盘占比（Lab160：高占比次日跑输，用于避雷） */
+    try { await mainflowLoad(); } catch (e) {}
     const body = out.slice(0, 40).map(r =>
       '<tr><td class="l dim">' + esc(r.code) + '</td><td class="l">' + esc(r.name) + '</td>'
       + '<td>' + (+r.price).toFixed(2) + '</td>'
@@ -2376,12 +2410,12 @@ async function scanDeepDrop(){
       + '<td style="color:#7ee0b0">' + r.drop60.toFixed(1) + '%</td>'
       + '<td>' + r.rsi14.toFixed(0) + '</td><td>' + r.lb.toFixed(2) + '</td>'
       + '<td style="' + (r.dn >= 2 ? 'color:#e06060;font-weight:bold' : '') + '">' + r.dn + '</td>'
-      + darkCell(r.code) + '</tr>').join('');
+      + darkCell(r.code) + mainflowCell(r.code) + '</tr>').join('');
     box.innerHTML = '<div style="margin-bottom:6px">符合 <b>' + out.length + '</b> 只'
       + ' <span class="dim">（按 60 日跌幅排序）—— 这是崩盘反弹工具，出现时说明市场已剧烈调整</span>'
       + '<div class="dim" style="font-size:11px;margin-top:2px"><b style="color:#e06060">「20日跌停」≥2 的票要当心</b>：连续跌停多为个股利空（监管处罚 / 业绩暴雷 / 增持违约），不是市场错杀——策略回测没区分这两种情况。</div></div>'
       + '<div class="tbl-wrap" style="max-height:300px;overflow:auto"><table><thead><tr>'
-      + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>60日跌幅</th><th>RSI14</th><th>量比</th><th>20日跌停</th><th title="暗盘资金/成交额。全市场中位3%；>8% 属前10%，有盘后抛压">暗盘</th>'
+      + '<th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th><th>60日跌幅</th><th>RSI14</th><th>量比</th><th>20日跌停</th><th title="暗盘资金/成交额。全市场中位3%；>8% 属前10%，有盘后抛压">暗盘</th><th title="TQLEX 逐笔买卖口径的主力净额（亿元），红=净流入">主力净额</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   } catch (e) {
     box.innerHTML = '<span style="color:#d05050">扫描失败：' + esc(e.message || e) + '</span>';
@@ -3169,6 +3203,8 @@ async function scanOversold(){
 }
 
 function renderOversold(mktWeak, mktDev){
+  /* 主力净额：不是 async，先渲染后用 then 补一次 */
+  if (!MFD.map) mainflowLoad().then(function(){ if (MFD.map) renderOversold(mktWeak, mktDev); });
   const box = $('oversoldBox');
   if (!box) return;
   /* 暗盘占比：这个函数不是 async，先渲染、等数据到了再补一次（第二次进来自带 map，不会递归） */
@@ -3206,12 +3242,12 @@ function renderOversold(mktWeak, mktDev){
       + ' style="color:' + (r.stage === '离场警示' ? '#e08a8a' : (r.stage === '分化' ? '#e0a030' : (r.stage ? '#7ee0b0' : '#666'))) + '">'
       + (r.stage || '—') + '</td>'
       + '<td style="color:' + b.c + '">' + b.t + '</td>'
-       + darkCell(r.code) + '</tr>';
+       + darkCell(r.code) + mainflowCell(r.code) + '</tr>';
   }).join('');
   box.innerHTML = head
     + '<div class="tbl-wrap" style="max-height:320px;overflow:auto"><table>'
     + '<thead><tr><th class="l">代码</th><th class="l">名称</th><th>现价</th><th>今日</th>'
-    + '<th>5日</th><th>距MA20</th><th>买卖比</th><th>换手</th><th>量价阶段</th><th>档位</th><th title="暗盘资金占成交额比例；>20% 有抛压">暗盘</th></tr></thead><tbody>' + body + '</tbody></table></div>'
+    + '<th>5日</th><th>距MA20</th><th>买卖比</th><th>换手</th><th>量价阶段</th><th>档位</th><th title="暗盘资金/成交额。全市场中位3%；>8% 属前10%">暗盘</th><th title="TQLEX 逐笔买卖口径的主力净额（亿元），红=净流入">主力净额</th></tr></thead><tbody>' + body + '</tbody></table></div>'
     + '<div class="hint" style="margin-top:6px">条件（2026-12-05 加强）：跌破 MA20 + 5 日跌 ≥8% '
     + '<b>且</b> RSI6 &lt;18 且距 MA20 ≤−6%。实测 T+20 中位：熊 +4.23%/胜率 63%、震荡 +5.16%/67%（全样本+复权，Lab136）；'
     + '但 5% 的情况亏 24% 以上。<br><b>换手（Lab120）</b>：超跌股里<b>高换手更好</b>'
