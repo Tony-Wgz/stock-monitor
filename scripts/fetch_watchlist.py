@@ -206,8 +206,8 @@ def main():
     ap.add_argument("--min-net", type=float, default=0.2, help="净额下限（亿）")
     ap.add_argument("--max-pct", type=float, default=5.0, help="当日涨幅上限 %%")
     ap.add_argument("--max-r20", type=float, default=15.0, help="20日涨幅上限 %%")
-    ap.add_argument("--min-vr", type=float, default=1.1, help="量比下限")
-    ap.add_argument("--max-vr", type=float, default=2.5, help="量比上限")
+    ap.add_argument("--min-vr", type=float, default=1.1, help="5/20量能下限（近5日均量÷再往前20日均量）")
+    ap.add_argument("--max-vr", type=float, default=2.5, help="5/20量能上限")
     ap.add_argument("--limit", type=int, default=40, help="进入日K复核的最大只数")
     a = ap.parse_args()
 
