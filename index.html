@@ -237,6 +237,7 @@
   </div>
   <div id="idxStrip" class="idx-strip"><span class="dim">加载中…</span></div>
   <div class="banner" id="mktBanner"><span class="dim">等数据…</span></div>
+  <div id="healthBar" style="display:none"></div>
   <div class="cards" id="mktCards"></div>
   <div style="font-size:12px;color:#9a9a9a;margin:14px 0 2px">涨跌分布（全市场，按涨跌幅分桶）</div>
   <div class="dist" id="distWrap"></div>
@@ -246,6 +247,11 @@
     <span>情绪周期 <em>涨停/跌停家数 → 冰点探测</em></span>
     <span class="meta"><button onclick="scanSentiment()">刷新</button></span>
   </div>
+  <div class="col-title" style="margin-top:16px">
+    <span>连板天梯 <em>同花顺 · 按连板高度分组</em></span>
+    <span class="meta"><button onclick="scanLadder()">刷新</button></span>
+  </div>
+  <div id="ladderBox" class="hint">收盘后自动拉取；非交易日显示最近一个交易日。</div>
   <div id="sentiBox" class="hint">
     口径来自一份复盘技能文档，<b style="color:#7ee0b0">但实测用法要反过来</b>——
     文档把「回暖期」当好时候，实际统计里最好的是<b>冰点期</b>。<br>
@@ -7657,6 +7663,197 @@ function renderRule4(){
     + '</div></div></div>';
 }
 
+
+/* ================================================================
+   ① 数据健康自检（2026-12-14）
+   ----------------------------------------------------------------
+   起因：ETF 卡「取数失败」挂了三天没人发现、moneyflow 停更 11 天没人发现、
+        etf_scale_history 成了僵尸文件。这些都是「值在不在」的问题，
+        而不是「值对不对」。数值校验全过，界面却整片空白。
+   做法：只报警、不改值。把各数据文件的末条日期和「参照日」比，
+        超过允许落后天数就亮条。宁可漏报，不制造假警报。
+   ================================================================ */
+const HEALTH = { ok: null, items: [], at: 0 };
+
+/* 从各种结构里取「末条日期」，统一成 YYYYMMDD 字符串 */
+function healthLastDate(name, j){
+  try {
+    if (!j) return '';
+    if (name === 'margin' && Array.isArray(j)) {
+      const x = j[j.length - 1]; return x && x.d ? String(x.d) : '';
+    }
+    const it = j.items;
+    if (Array.isArray(it) && it.length) {
+      const x = it[it.length - 1];
+      if (Array.isArray(x)) return String(x[0] || '');
+      if (x && typeof x === 'object') return String(x.d || x.date || '');
+    }
+  } catch (e) {}
+  return '';
+}
+
+async function healthCheck(){
+  const bar = $('healthBar');
+  if (!bar) return;
+  /* allow = 允许落后几个自然日的「交易日差」；T+1 类数据天生晚一天 */
+  const SPEC = [
+    { name: 'market',     label: '行情',     allow: 0 },
+    { name: 'moneyflow',  label: '主力资金', allow: 1 },
+    { name: 'etf_scale',  label: 'ETF份额',  allow: 1 },
+    { name: 'margin',     label: '两融',     allow: 1 },
+    { name: 'zt_series',  label: '涨停梯队', allow: 1 },
+    { name: 'watchlist',  label: '自选股',   allow: 3 }
+  ];
+  const got = [];
+  await Promise.all(SPEC.map(async sp => {
+    try {
+      const j = await loadRemote(sp.name, 8000);
+      got.push({ label: sp.label, allow: sp.allow, d: healthLastDate(sp.name, j), missing: !j });
+    } catch (e) {
+      got.push({ label: sp.label, allow: sp.allow, d: '', missing: true });
+    }
+  }));
+  /* 参照日：取所有文件里最新的那个日期 —— 不用「今天是几号」，
+     避免假期里全员误报 */
+  let ref = '';
+  got.forEach(g => { if (g.d && g.d > ref) ref = g.d; });
+  const issues = [];
+  got.forEach(g => {
+    if (g.missing) { issues.push({ label: g.label, msg: '读取失败', lvl: 2 }); return; }
+    if (!g.d) { issues.push({ label: g.label, msg: '没有数据行', lvl: 2 }); return; }
+    if (!ref) return;
+    const lag = tradingDaysBetween(g.d, ref);
+    if (lag > g.allow) {
+      issues.push({ label: g.label, msg: '停在 ' + g.d + '（落后 ' + lag + ' 个交易日）', lvl: lag >= 3 ? 2 : 1 });
+    }
+  });
+  HEALTH.ok = !issues.some(i => i.lvl === 2);
+  HEALTH.items = got;
+  HEALTH.at = Date.now();
+  renderHealth(ref, issues);
+}
+
+/* 两个日期之间有几个交易日（粗略：只数工作日，不查节假日） */
+function tradingDaysBetween(a, b){
+  if (!a || !b || a === b) return 0;
+  const d1 = new Date(+a.slice(0,4), +a.slice(4,6)-1, +a.slice(6,8));
+  const d2 = new Date(+b.slice(0,4), +b.slice(4,6)-1, +b.slice(6,8));
+  if (d1 > d2) return 0;
+  let n = 0, t = new Date(d1);
+  while (t < d2 && n < 60){
+    t.setDate(t.getDate() + 1);
+    if (t.getDay() !== 0 && t.getDay() !== 6) n++;
+  }
+  return n;
+}
+
+function renderHealth(ref, issues){
+  const bar = $('healthBar');
+  if (!bar) return;
+  if (!issues.length){
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  const worst = Math.max.apply(null, issues.map(i => i.lvl));
+  const bg = worst === 2 ? 'rgba(224,85,85,.12)' : 'rgba(224,160,48,.12)';
+  const bd = worst === 2 ? 'rgba(224,85,85,.45)' : 'rgba(224,160,48,.45)';
+  const col = worst === 2 ? '#e05555' : '#e0a030';
+  bar.style.display = 'block';
+  bar.innerHTML = '<div style="margin:10px 0;padding:8px 12px;border-radius:8px;'
+    + 'background:' + bg + ';border:1px solid ' + bd + ';font-size:12px;line-height:1.7">'
+    + '<b style="color:' + col + '">⚠ 数据自检发现问题</b>'
+    + '<span class="dim">（参照日 ' + esc(ref) + '）</span><br>'
+    + issues.map(i => '<span style="color:' + (i.lvl === 2 ? '#e05555' : '#e0a030') + '">· '
+        + esc(i.label) + '：' + esc(i.msg) + '</span>').join('<br>')
+    + '<div class="dim" style="font-size:11px;margin-top:4px">'
+    + '这是「值在不在」的检查，不是「值对不对」。T+1 类数据（两融、ETF份额）允许落后 1 天。</div>'
+    + '</div>';
+}
+
+/* ================================================================
+   ② 连板天梯（2026-12-14）—— 同花顺 limit_up/continuous_limit_up
+   ----------------------------------------------------------------
+   接口：https://data.10jqka.com.cn/dataapi/limit_up/continuous_limit_up
+         ?filter=HS,GEM2STAR&date=YYYYMMDD
+   CORS 已测：回显 Origin，浏览器可直接 fetch，不需要后端
+   返回：data = [{height, number, code_list:[{code,name,continue_num}]}, ...]
+   为什么有用：涨停「家数」只是温度，连板「结构」才是体温曲线——
+            最高几板、5板以上有几只、3板有没有断层，一眼看出接力意愿。
+   ================================================================ */
+const LADDER = { ok: null, err: '', date: '', groups: [], maxH: 0 };
+
+async function scanLadder(){
+  const box = $('ladderBox');
+  if (!box) return;
+  const d = (typeof dataDate8 === 'function') ? dataDate8() : '';
+  if (!d){
+    box.innerHTML = '<span class="dim">还没有行情数据日，稍后再试</span>';
+    return;
+  }
+  box.innerHTML = '<span class="dim">正在拉 ' + esc(d) + ' 的连板池…</span>';
+  try {
+    const u = 'https://data.10jqka.com.cn/dataapi/limit_up/continuous_limit_up'
+            + '?filter=HS,GEM2STAR&date=' + d;
+    const r = await fetch(u, { cache: 'no-cache', headers: { 'Accept': 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.status_code !== 0) throw new Error(j.status_msg || '接口返回异常');
+    const groups = (j.data || []).filter(g => g && (g.code_list || []).length);
+    if (!groups.length) throw new Error('当天没有连板股（或数据未生成）');
+    LADDER.ok = true;
+    LADDER.date = d;
+    LADDER.groups = groups;
+    LADDER.maxH = Math.max.apply(null, groups.map(g => +g.height || 0));
+    LADDER.err = '';
+    renderLadder();
+  } catch (e) {
+    LADDER.ok = false;
+    LADDER.err = e.message || String(e);
+    renderLadder();
+  }
+}
+
+function renderLadder(){
+  const box = $('ladderBox');
+  if (!box) return;
+  if (LADDER.ok === false){
+    box.innerHTML = '<span style="color:#e0a030">连板天梯取数失败：' + esc(LADDER.err) + '</span>'
+      + '<div class="dim" style="font-size:11px;margin-top:3px">'
+      + '同花顺接口偶尔限流，点「刷新」重试即可；它不影响其他功能。</div>';
+    return;
+  }
+  if (!LADDER.ok){ return; }
+  const gs = LADDER.groups.slice().sort((a, b) => (+b.height) - (+a.height));
+  const total = gs.reduce((n, g) => n + (g.code_list || []).length, 0);
+  const high = gs.filter(g => +g.height >= 5).reduce((n, g) => n + (g.code_list || []).length, 0);
+  const hcol = h => +h >= 5 ? '#e05555' : (+h >= 4 ? '#e08a4a' : (+h >= 3 ? '#e0a030' : '#8a8a94'));
+  const rows = gs.map(g => {
+    const cs = (g.code_list || []).map(c =>
+      '<span style="display:inline-block;margin-right:10px;white-space:nowrap">'
+      + '<b>' + esc(c.name || '') + '</b>'
+      + '<span class="dim" style="font-size:11px"> ' + esc(c.code || '') + '</span></span>').join('');
+    return '<div style="display:flex;gap:10px;align-items:flex-start;padding:5px 0;'
+      + 'border-bottom:1px solid #1c1e26">'
+      + '<span style="flex:0 0 62px;font-weight:600;color:' + hcol(g.height) + '">'
+      + esc(String(g.height)) + ' 板</span>'
+      + '<span style="flex:0 0 46px" class="dim">' + (g.code_list || []).length + ' 只</span>'
+      + '<span style="flex:1;min-width:0">' + cs + '</span></div>';
+  }).join('');
+  box.innerHTML = '<div style="margin-bottom:7px">'
+    + '最高 <b style="color:' + hcol(LADDER.maxH) + '">' + LADDER.maxH + ' 板</b>'
+    + ' <span class="dim">·</span> 连板 <b>' + total + '</b> 只'
+    + ' <span class="dim">·「5 板以上」</span> <b style="color:' + (high ? '#e05555' : '#7ee0b0') + '">' + high + '</b> 只'
+    + ' <span class="dim">（' + esc(LADDER.date) + '）</span></div>'
+    + rows
+    + '<div class="dim" style="font-size:11px;margin-top:6px;line-height:1.7">'
+    + '<b>怎么读：</b>最高板决定情绪高度，5 板以上家数决定「接力意愿」的厚度；'
+    + '如果 3 板到 5 板之间断了档（比如有 5 板、有 2 板，就是没有 3/4 板），'
+    + '说明中间接力的人在亏钱，天梯是虚的。<br>'
+    + '<span style="color:#e0a030">提醒：我们回测过追板类策略（Lab161/162），'
+    + '「能买到的连板股」是负期望的。这个卡用来看情绪，不是用来选股。</span></div>';
+}
+
 /* ================================================================
    60MA 生命线择时（来自《冲刺白马股》，全书唯一经得起检验的规则）
    ----------------------------------------------------------------
@@ -11720,6 +11917,7 @@ async function runFunnel(){
     /* 60MA 生命线：不阻塞主流程，失败也不影响选股 */
     try { await refreshMA60(); } catch (e) {}
     try { await refreshRule4(); } catch (e) {}
+    try { await healthCheck(); } catch (e) {}
     try { renderMA60(); } catch (e) {}
     try { FSTATE.split = breadthSplit(await ensureBreadthRows(snap)); } catch (e) { FSTATE.split = null; }
 
@@ -12036,6 +12234,8 @@ function showTab(key){
     } catch (e) {}
     /* 规则④择时：之前只挂在选股漏斗里，进大盘温度不触发 → 卡片是空的（用户实测） */
     try { if (RULE4.ok === null || !RULE4.close) refreshRule4(); } catch (e) {}
+    try { if (HEALTH.at === 0) healthCheck(); } catch (e) {}
+    try { if (LADDER.ok === null) scanLadder(); } catch (e) {}
     /* ETF 动量轮动：4 只 ETF 拉一次就够，进页面时自动算（约 1 秒） */
     try { if (!ETF_MOM.rows.length && !ETF_MOM.busy) scanEtfMomentum(); } catch (e) {}
     /* 高股息池：分红表 63KB，进页面时拉一次 */
