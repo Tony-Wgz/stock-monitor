@@ -263,17 +263,12 @@ def fetch_mainflow(date, timeout=30):
                 zt += 1
             elif hi >= lim - 0.005:
                 zb += 1
-            elif base == 0.10:
-                # ST 的涨停价是 5%。这里**必须用精确匹配**（容差一个价位），
-                # 不能用 >=：主板股票涨 6%、7% 很常见，用 >= 会把它们全算成
-                # 「触及 5% 涨停」，第一版就因此把炸板算成 139 只（真实约 37）。
-                lim5 = round(pc * 1.05, 2)
-                near5 = 0.011
-                if abs(hi - lim5) <= near5:
-                    if abs(cl - lim5) <= near5:
-                        st_zt += 1
-                    else:
-                        zb += 1
+            # 2026-12-14 删掉「ST 用 5% 反推」的分支：
+            # TQLEX 不给 ST 标记，我们只能用「最高价≈昨收×1.05」去猜，
+            # 结果 12-14 当天把 49 只「最高刚好涨 5%」的普通票全算成炸板
+            # （炸板 98 vs 东财 42）。
+            # 结论：不如不猜 —— 只认 10%/20%/30% 的涨跌停价，ST 一律不计。
+            # 代价：ST 涨停/炸板不入统计（数量少，口径上标清楚即可）。
         try:
             net = round(float(row.get(kn) or 0) / 1e8, 3)
         except (TypeError, ValueError):
