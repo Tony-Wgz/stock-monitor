@@ -175,7 +175,7 @@ def load_series():
 def save_series(by_date):
     os.makedirs(OUT, exist_ok=True)
     items = [by_date[k] for k in sorted(by_date)][-250:]
-    json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "unit": "亿元",
+    json.dump({"updatedAt": time.strftime("%Y-%m-%d"), "unit": "亿元",
                "note": "沪(000002)+深(399107) 两只全A指数相加；"
                        "四档为 null 的行来自 TQLEX 兜底（只有主力净额，无拆分）",
                "items": items},
@@ -294,7 +294,7 @@ def save_mainflow(date):
         os.makedirs(DATA_DIR, exist_ok=True)
         payload = {
             "date": date,
-            "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "updatedAt": time.strftime("%Y-%m-%d"),
             "src": "TQLEX NLPSE 逐笔买卖",
             "unit": "亿元",
             "note": "口径与东财「超大单+大单」不同，实测差约 3%；只用于同一时点横向比较",
