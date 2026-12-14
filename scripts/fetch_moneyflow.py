@@ -14,6 +14,19 @@
 
 ⚠ 本地 IP 容易被东财限流，这个脚本主要给 GitHub Actions 跑。
 
+2026-12-14 新增 TQLEX 兜底：
+    东财 push2his 从 12-10 起频繁 RemoteDisconnected（12-11、12-14 两天的
+    主力资金因此断更），所以补一条独立通道：
+        TQLEX  http://tdxhub.icfqs.com:7615/TQLEX
+        查询  NLPSE:InfoSelectV2  {"message":"YYYYMMDD主力净额","rang":"AG"}
+        一次返回全市场 5,219 只的「主力资金净流入额(逐笔买卖)」，加总即市场级
+    实测校验：
+        20261211 涨停家数 57 只，与本仓库 zt_series.json 的 57 完全一致
+        20261210 加总 +236.97 亿，与东财口径 +230.22 亿差 2.9%（口径不同）
+    TQLEX 只有「主力净额」一个总数，没有四档拆分，所以兜底行写成
+    [日期, 主力净额, None, None, None, None]——不编造拆分。
+    软件只展示主力净额合计，四档为空不影响显示。
+
 用法：
     python fetch_moneyflow.py --days 10
 """
@@ -22,6 +35,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +48,9 @@ UT = "b2884a393a59ad64002292a3e90d46a5"
 
 # (名称, secid)
 IDX = [("沪", "1.000002"), ("深", "0.399107")]
+
+# TQLEX 第三方端点（非官方、无 SLA、可能限流；只作兜底，不是关键路径）
+TQLEX = "http://tdxhub.icfqs.com:7615/TQLEX"
 
 
 # ---------- 收盘门槛：当天 15:05 前不把盘中快照当最终值（2026-12-02 事故） ----------
@@ -90,6 +107,61 @@ def fetch_index(secid, lmt=30):
     return out
 
 
+# ---------- TQLEX 兜底（2026-12-14） ----------
+def tqlex_main_net(date, timeout=25):
+    """取某日全市场主力净额合计（亿元）。失败返回 None。
+
+    口径：TQLEX 的「主力资金净流入额(逐笔买卖)」，按逐笔买卖方向归类，
+         与东财「超大单+大单」不是同一个定义，实测 20261210 差 2.9%。
+    """
+    try:
+        u = TQLEX + "?Entry=" + urllib.parse.quote("NLPSE:InfoSelectV2", safe=":.")
+        body = json.dumps({"message": f"{date}主力净额", "rang": "AG"},
+                          ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(u, data=body, method="POST", headers={
+            "Content-Type": "application/json", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(j, list) or len(j) < 1000:
+        return None
+    key = None
+    for k in j[0].keys():
+        if "净流入额" in k:
+            key = k
+            break
+    if not key:
+        return None
+    # 确认返回的确实是我们问的那一天
+    if date not in str(key):
+        return None
+    tot, n = 0.0, 0
+    for row in j:
+        try:
+            tot += float(row.get(key) or 0)
+            n += 1
+        except (TypeError, ValueError):
+            continue
+    if n < 1000:
+        return None
+    return round(tot / 1e8, 2), n
+
+
+def _recent_days(n):
+    """最近 n 个自然日里的工作日（倒序），用来找缺口"""
+    import datetime as _dt
+    now = _bj_now()
+    out = []
+    for i in range(0, n * 2):
+        d = now.date() - _dt.timedelta(days=i)
+        if d.weekday() < 5:
+            out.append(d.strftime("%Y%m%d"))
+        if len(out) >= n:
+            break
+    return out
+
+
 def load_series():
     if not os.path.exists(SERIES):
         return {}
@@ -104,7 +176,8 @@ def save_series(by_date):
     os.makedirs(OUT, exist_ok=True)
     items = [by_date[k] for k in sorted(by_date)][-250:]
     json.dump({"updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "unit": "亿元",
-               "note": "沪(000002)+深(399107) 两只全A指数相加；与全市场口径差约0.06亿",
+               "note": "沪(000002)+深(399107) 两只全A指数相加；"
+                       "四档为 null 的行来自 TQLEX 兜底（只有主力净额，无拆分）",
                "items": items},
               open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return items
@@ -126,34 +199,64 @@ def main():
             data[name] = {}
         time.sleep(0.5)
 
-    if not data.get("沪") or not data.get("深"):
-        print("\n有一市没取到，不覆盖已有文件")
+    by_date = load_series()
+    n_dm = 0
+
+    if data.get("沪") and data.get("深"):
+        common = sorted(set(data["沪"]) & set(data["深"]))
+        for d in common:
+            if not _day_final(d):
+                print(f"  {d} 还没收盘（北京 15:05 前），不写入")
+                continue
+            s, z = data["沪"][d], data["深"][d]
+            by_date[d] = [
+                d,
+                round(s["main"] + z["main"], 2),
+                round(s["huge"] + z["huge"], 2),
+                round(s["big"] + z["big"], 2),
+                round(s["mid"] + z["mid"], 2),
+                round(s["small"] + z["small"], 2),
+            ]
+            n_dm += 1
+        print(f"  东财口径写入 {n_dm} 天")
+    else:
+        print("  东财两路都没取到 → 全部改走 TQLEX")
+
+    # TQLEX 兜底：把最近 --days 天里还缺的日子补上（东财断更时这就是主力通道）
+    n_tq = 0
+    for d in _recent_days(a.days):
+        if d in by_date:
+            continue
+        if not _day_final(d):
+            continue
+        got = tqlex_main_net(d)
+        if not got:
+            print(f"  TQLEX {d}: 无数据")
+            continue
+        by_date[d] = [d, got[0], None, None, None, None]
+        n_tq += 1
+        print(f"  TQLEX {d}: {got[0]:+.2f} 亿（{got[1]} 只）")
+        time.sleep(1.2)
+    if n_tq:
+        print(f"  TQLEX 口径补 {n_tq} 天（四档为空，软件只显示主力净额）")
+
+    if not n_dm and not n_tq:
+        # 2026-12-14：以前这里一律报"没取到"，但很多时候只是"今天还没收盘、
+        # 最近几天都已经有数据了"，那是正常状态，不该报错。
+        if data.get("沪") or data.get("深") or by_date:
+            print("\n没有需要更新的日期（已有数据且今日未收盘），保持原文件不动")
+            return 0
+        print("\n两种口径都没取到，不覆盖已有文件")
         return 1
 
-    by_date = load_series()
-    common = sorted(set(data["沪"]) & set(data["深"]))
-    n = 0
-    for d in common:
-        if not _day_final(d):
-            print(f"  {d} 还没收盘（北京 15:05 前），不写入")
-            continue
-        s, z = data["沪"][d], data["深"][d]
-        by_date[d] = [
-            d,
-            round(s["main"] + z["main"], 2),
-            round(s["huge"] + z["huge"], 2),
-            round(s["big"] + z["big"], 2),
-            round(s["mid"] + z["mid"], 2),
-            round(s["small"] + z["small"], 2),
-        ]
-        n += 1
-
     items = save_series(by_date)
-    print(f"\n本次更新 {n} 天 · 累计 {len(items)} 天"
+    print(f"\n本次更新 {n_dm} 天(东财) + {n_tq} 天(TQLEX) · 累计 {len(items)} 天"
           f"（{items[0][0]} ~ {items[-1][0]}）")
     print(f"  {'日期':<10}{'主力':>10}{'超大单':>10}{'大单':>10}{'中单':>10}{'小单':>10}")
-    for r in items[-3:]:
-        print(f"  {r[0]:<10}{r[1]:>+9.1f}{r[2]:>+9.1f}{r[3]:>+9.1f}{r[4]:>+9.1f}{r[5]:>+9.1f}")
+    for r in items[-4:]:
+        def _f(x):
+            return f"{x:>+9.1f}" if isinstance(x, (int, float)) else f"{'--':>9}"
+        print(f"  {r[0]:<10}{_f(r[1])}{_f(r[2])}{_f(r[3])}{_f(r[4])}{_f(r[5])}")
     print(f"\n已存 {SERIES}")
     return 0
 
