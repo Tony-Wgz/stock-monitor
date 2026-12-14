@@ -135,6 +135,7 @@ def quotes(codes, batch=200):
                 inn = float(f[8] or 0)
                 amt = float(f[37] or 0) / 1e4      # 万元 → 亿元
                 pct = float(f[32])
+                last_price = float(f[3] or 0)      # 信号台账的「买入价」
             except (TypeError, ValueError):
                 continue
             tot = outc + inn
@@ -145,6 +146,7 @@ def quotes(codes, batch=200):
                 "out": outc, "inn": inn,
                 "strength": (outc - inn) / tot * 100,
                 "net": amt * (outc - inn) / tot,
+                "price": last_price,
                 # 2026-12-14：腾讯行情自带时间戳（f[30] 如 20261214150000）。
                 # 周六本地补采时它返回的是周五的数据，脚本却按"今天"写进历史 ——
                 # watchlist.json 里就多了一条 20261212（周六）的假记录。
@@ -253,6 +255,7 @@ def main():
             "code": c, "name": d["name"], "pct": round(d["pct"], 2),
             "strength": round(d["strength"], 2), "net": round(d["net"], 2),
             "amt": round(d["amt"], 2),
+            "price": round(d.get("price") or 0, 2),
             "r5": round(m["r5"], 2) if m["r5"] is not None else None,
             "r20": round(m["r20"], 2) if m["r20"] is not None else None,
             "vr": round(m["vr"], 2) if m["vr"] is not None else None,
