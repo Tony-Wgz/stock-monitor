@@ -1203,15 +1203,23 @@ function renderWL(){
   const last = a[a.length-1];
   const picks = last.picks || [];
   /* 2026-12-14：把每日候选池也记入信号台账（策略名「当日候选池」）。
-     只在候选池日期 = 数据日时记，避免把旧数据当成今天的；
-     同一天同一只只记一次（ledgerAdd 内部按 日期|代码|策略 去重）。
-     这里是唯一会自动入账的来源（其他策略都是用户点筛选时才记）。 */
-  if (picks.length && String(last.d) === dataDate8()){
-    try {
-      const n = ledgerAdd(picks, 'watchlist', '当日候选池', picks.length);
-      if (n > 0 && typeof renderLedgerCard === 'function') renderLedgerCard();
-    } catch (e) {}
-  }
+     2026-12-15 改为「补录」：以前只记数据日当天那一批，关几天机就漏几天；
+     现在把 watchlist.json 里所有还没入账的历史日期都按各自日期补上
+     （watchlist 保留 120 天；同一天同一只只记一次，去重靠 ledgerAdd）。
+     不记未来日期（d > 数据日）。这仍是唯一会自动入账的来源。 */
+  try {
+    const dd = dataDate8();
+    let added = 0;
+    a.forEach(it => {
+      const d8 = String(it.d || '');
+      if (!/^\d{8}$/.test(d8) || d8 > dd) return;
+      const ps = it.picks || [];
+      if (!ps.length) return;
+      const ds = d8.slice(0, 4) + '-' + d8.slice(4, 6) + '-' + d8.slice(6);
+      added += ledgerAdd(ps, 'watchlist', '当日候选池', ps.length, ds);
+    });
+    if (added > 0 && typeof renderLedgerCard === 'function') renderLedgerCard();
+  } catch (e) {}
   const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">'
     + '<span><b>候选池</b> <span class="dim">' + last.d + ' · ' + picks.length + ' 只</span></span>'
     + '<span class="dim" style="font-size:11px">强度&gt;8% 净额&gt;0.2亿 涨幅0~5% 20日&lt;15% 5/20量能1.1~2.5</span></div>'
@@ -11046,10 +11054,11 @@ function ledgerSave(o){
 function ledgerKey(e){ return e.d + '|' + e.code + '|' + e.strat; }
 
 /* 记录一批筛选结果 */
-function ledgerAdd(rows, stratKey, stratLabel, limit){
+function ledgerAdd(rows, stratKey, stratLabel, limit, dateStr){
   if (!rows || !rows.length) return 0;
   const o = ledgerLoad();
-  const d = dataDateStr();                  // 数据日（不是日历日）
+  /* dateStr 可选：候选池补录历史时用「那一天的日期」，默认用当前数据日 */
+  const d = dateStr || dataDateStr();                  // 数据日（不是日历日）
   const seen = new Set(o.entries.map(ledgerKey));
   let add = 0;
   /* limit：默认只记前 LEDGER_TOP 只（防止一次筛几千只灌水）；
