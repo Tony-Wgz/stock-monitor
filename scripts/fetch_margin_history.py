@@ -154,7 +154,7 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     json.dump({
-        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated": time.strftime("%Y-%m-%d"),
         "source": f"东财 {REPORT}（{used_host}）",
         "n": len(items),
         "unit": "亿元",
