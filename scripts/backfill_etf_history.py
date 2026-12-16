@@ -107,14 +107,14 @@ def main():
                   f"({rate:.1f}/s, 剩余约 {eta:.0f} 分钟)", flush=True)
             # 每 50 次存一次，避免中断全丢
             items = [by_date[k] for k in sorted(by_date)]
-            json.dump({"updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            json.dump({"updated": time.strftime("%Y-%m-%d"),
                        "n": len(items), "unit": "亿份",
                        "items": items},
                       open(SERIES, "w", encoding="utf-8"), ensure_ascii=False)
         time.sleep(a.sleep)
 
     items = [by_date[k] for k in sorted(by_date)]
-    json.dump({"updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+    json.dump({"updated": time.strftime("%Y-%m-%d"),
                "n": len(items), "unit": "亿份",
                "items": items},
               open(SERIES, "w", encoding="utf-8"), ensure_ascii=False)
