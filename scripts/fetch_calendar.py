@@ -386,7 +386,7 @@ def main():
     print(f"去重后 {before} → {len(evs)} 个（合并同一事件的多家报道）")
 
     os.makedirs(OUT, exist_ok=True)
-    json.dump({"genAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+    json.dump({"genAt": time.strftime("%Y-%m-%d"),
                "horizon": a.days,
                "items": evs},
               open(SERIES, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
