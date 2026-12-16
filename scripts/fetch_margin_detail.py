@@ -184,7 +184,7 @@ def main():
     stocks.sort(key=lambda x: -x[5])
 
     json.dump({
-        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated": time.strftime("%Y-%m-%d"),
         "source": "同花顺两融数据中心（服务端渲染，直接抓 HTML）",
         "market": market_all,
         "stocks": stocks[:80],
