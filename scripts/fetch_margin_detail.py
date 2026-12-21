@@ -141,6 +141,22 @@ def main():
     stocks = parse_stocks(html)
     print(f"  市场汇总 {len(market)} 天 · 个股 {len(stocks)} 只", flush=True)
 
+    # 2026-12-21：最新一天的全市场合计如果比前一天骤降 20% 以上，多半是同花顺当天只更新了部分市场
+    #   （2026-12-19 就出现过：12-18 只拿到沪市 11528 亿，页面净买入被算成 -10511 亿）。
+    #   这种残缺日不写入；保留旧文件，等下一轮重抓。
+    if len(market) >= 2:
+        last, prev = market[-1], market[-2]
+        try:
+            if ((prev[1] and last[1] and last[1] < prev[1] * 0.8)
+                    or (prev[2] and last[2] and last[2] < prev[2] * 0.8)
+                    or (prev[3] and last[3] and last[3] < prev[3] * 0.8)):
+                print(f"  ⚠ 最新日 {last[0]} 两融数据 {last[1]} / {last[2]} / {last[3]}，"
+                      f"比前日 {prev[0]} 的 {prev[1]} / {prev[2]} / {prev[3]} 骤降，疑似只抓到部分市场", flush=True)
+                print("  → 本次不覆盖已有文件，等下一轮重抓", flush=True)
+                return 0
+        except (IndexError, TypeError):
+            pass
+
     # 多页个股（同花顺分页 URL 形如 /market/rzrq/board/all/field/rzjmre/order/desc/page/N/）
     for pg in range(2, a.pages + 1):
         u = (f"https://data.10jqka.com.cn/market/rzrq/board/all/"
