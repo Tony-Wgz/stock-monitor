@@ -7557,9 +7557,16 @@ function renderMdd(){
   let head = '';
   if (m.length >= 2){
     const last = m[m.length-1], prev = m[m.length-2];
-    const net = (last[1] != null && prev[1] != null) ? last[1] - prev[1] : null;
+    /* 2026-12-21：上游有时只更新部分市场（12-18 只抓到沪市 → 净买入会算成 -10511 亿）。
+       任一合计比前日骤降 20% 以上视为残缺：不显示净买入并提示。 */
+    const _partial = [1,2,3].some(k => prev[k] && last[k] && last[k] < prev[k] * 0.8);
+    if (_partial){
+      head = '<div style="margin:0 0 8px;padding:6px 9px;border-radius:6px;background:rgba(224,160,48,.10);border:1px solid rgba(224,160,48,.35);font-size:11.5px;color:#e0a030">'
+        + '⚠ 最新日 <b>' + last[0] + '</b> 两融合计比前日骤降 20% 以上：疑似只抓到部分市场或上游尚未更新完整；本日「净买入」先不显示，等下一次采集更新。</div>';
+    }
+    const net = (!_partial && last[1] != null && prev[1] != null) ? last[1] - prev[1] : null;
     const c = net == null ? '#9a9aa4' : (net > 0 ? '#d05050' : '#3a9');
-    head = '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px;font-size:12.5px">'
+    head += '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px;font-size:12.5px">'
       + '<span><b>' + last[0] + '</b></span>'
       + '<span>融资余额 <b>' + (last[1]||0).toFixed(0) + '</b> 亿</span>'
       + (net == null ? '' : '<span style="color:' + c + '">净买入 <b>' + (net>0?'+':'') + net.toFixed(1) + '</b> 亿</span>')
