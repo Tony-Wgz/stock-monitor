@@ -144,14 +144,17 @@ def main():
     # 2026-12-21：最新一天的全市场合计如果比前一天骤降 20% 以上，多半是同花顺当天只更新了部分市场
     #   （2026-12-19 就出现过：12-18 只拿到沪市 11528 亿，页面净买入被算成 -10511 亿）。
     #   这种残缺日不写入；保留旧文件，等下一轮重抓。
-    if len(market) >= 2:
-        last, prev = market[-1], market[-2]
+    # 2026-12-23 修正：① 同花顺的日期顺序会变（现在新→旧），必须按日期排序后再取最新两天；
+    #   ② 只比较「融资余额 / 两融余额」（存量，日间变动小）；「融资买入额」是流量，
+    #      单日 -20% 很正常，不能拿它当残缺依据（12-23 就因此误拦了 12-22 的数据）。
+    market_by_date = sorted(market, key=lambda x: x[0])
+    if len(market_by_date) >= 2:
+        last, prev = market_by_date[-1], market_by_date[-2]
         try:
             if ((prev[1] and last[1] and last[1] < prev[1] * 0.8)
-                    or (prev[2] and last[2] and last[2] < prev[2] * 0.8)
                     or (prev[3] and last[3] and last[3] < prev[3] * 0.8)):
-                print(f"  ⚠ 最新日 {last[0]} 两融数据 {last[1]} / {last[2]} / {last[3]}，"
-                      f"比前日 {prev[0]} 的 {prev[1]} / {prev[2]} / {prev[3]} 骤降，疑似只抓到部分市场", flush=True)
+                print(f"  ⚠ 最新日 {last[0]} 融资余额/两融余额 {last[1]} / {last[3]}，"
+                      f"比前日 {prev[0]} 的 {prev[1]} / {prev[3]} 骤降，疑似只抓到部分市场", flush=True)
                 print("  → 本次不覆盖已有文件，等下一轮重抓", flush=True)
                 return 0
         except (IndexError, TypeError):
