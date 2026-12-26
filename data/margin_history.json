@@ -1,7 +1,7 @@
 {
-"updated": "2026-12-25",
+"updated": "2026-12-26",
 "source": "东财 RPTA_RZRQ_LSHJ（https://datacenter-web.eastmoney.com）",
-"n": 4066,
+"n": 4067,
 "unit": "亿元",
 "fields": [
 "日期",
@@ -32539,6 +32539,14 @@ null,
 1160.32,
 -7.39,
 22137.44
+],
+[
+"20261225",
+null,
+null,
+null,
+null,
+null
 ]
 ]
 }
